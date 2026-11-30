@@ -35,7 +35,7 @@ npm run lint:fix         # ESLint auto-fix
 - **Views**: Login → Calendar/List toggle → Event detail (all state-driven, no router)
 
 ### Backend (Vercel Serverless Functions)
-- **Handlers in `api/`**: `users.ts`, `events.ts`, `events-batch.ts`, `attendance.ts`, `photos.ts`, `bank-accounts.ts`, `issues.ts`
+- **Handlers in `api/`**: `users.ts`, `events.ts`, `events-batch.ts`, `attendance.ts`, `photos.ts`, `bank-accounts.ts`, `sport-configs.ts`, `stats.ts`, `teams.ts`, `issues.ts`
 - Each handler follows Vercel's `(req, res)` pattern with method-based routing inside
 - Local dev uses Express wrapper (`scripts/dev-server.ts`) that adapts Express req/res to Vercel interface
 - Vite proxies `/api/*` → `localhost:3001` in development
@@ -47,15 +47,17 @@ npm run lint:fix         # ESLint auto-fix
   - `event:{id}`, `events:all` (set of IDs)
   - `attendance:{eventId}_{userId}`, `attendance:event:{eventId}` (set), `attendance:user:{userId}` (set)
   - `photo:{id}` (base64 data), `bankaccount:user:{userId}`, `bankaccounts:users` (set)
+  - `team:{teamId}:sportconfigs` (JSON array of `SportConfig`)
   - `issue:{id}`, `issues:all` (set of IDs)
 - Events are stored **without** participants — hydrated on GET by joining attendance + user data
 - `services/storage.ts` abstracts API calls; falls back to localStorage in tests (detects VITEST env)
 
 ### Types
-All domain types in `types.ts`: `User`, `BankAccount`, `Participant`, `VolleyballEvent`, `AttendanceRecord`, `DebtItem`, `ViewMode`, `Issue`, `IssueTag`, `IssueStatus`.
+All domain types in `types.ts`: `SportEvent` (and deprecated `VolleyballEvent`), `SportConfig` (`maxPlayers`, `minPlayers`, `defaultCost`, `defaultLocation`, `teamSize`), `User`, `BankAccount`, `Participant`, `AttendanceRecord`, `DebtItem`, `ViewMode`, `Issue`, `IssueTag`, `IssueStatus`, plus `resolveSportConfig()` / `normalizeSportConfig()`.
 
 ## Key Patterns
 
+- **Sport config resolution**: Always resolve sport settings via `resolveSportConfig(sportType, sportConfigs)` (`types.ts`) so `EventList` / `EventCard`, `EventDetail`, `SettingsDrawer`, and `CreateEventModal` share identical `maxPlayers` and `minPlayers` (`volejbal: 6`, `tenis: 2`, `badminton: 2`). Both `/api/sport-configs` and `services/storage.ts` normalize legacy persisted configs missing `minPlayers` and clamp `minPlayers` to `[1, maxPlayers]`.
 - **Participant hydration**: Events API joins attendance records with user data to build `participants[]` on read
 - **Cascade deletes**: Deleting a user/event also removes related attendance records, photos, and index entries
 - **Photo storage**: Photos stored as base64 in separate Redis keys (`photo:{id}`), referenced by lightweight URL in user object
@@ -65,11 +67,31 @@ All domain types in `types.ts`: `User`, `BankAccount`, `Participant`, `Volleybal
 
 ## Testing
 
-- Vitest with jsdom environment and React Testing Library
-- Tests co-located with components (`*.test.tsx`)
+- Vitest with `jsdom` default environment and React Testing Library (`46` test files, `584` passing tests + `2` skipped)
+- Node CLI script tests using `jimp` 2.x (`scripts/optimize-prod-photos.test.ts`) opt into `// @vitest-environment node` (with `typeof window !== 'undefined'` guards in `setupTests.ts`) to avoid cross-realm `Uint8Array` `instanceof` mismatches in `jsdom`
+- Tests co-located with components (`*.test.tsx`) or under `tests/api/`
 - Storage tests use localStorage fallback (no Redis needed)
 
 ## Release Notes
+
+### v1.15.0 — Event List Capacity Sync & Minimum Players Warnings (2026-11-30)
+
+#### ⚠️ Minimum Players Setting & Warnings (`types.ts`, `SettingsDrawer.tsx`, `EventDetail.tsx`, `EventCard.tsx`)
+- **`SportConfig.minPlayers`**: Added `minPlayers?: number` with defaults (`volejbal: 6`, `tenis: 2`, `badminton: 2`) and helper functions `getDefaultMinPlayers()`, `normalizeSportConfig()`, and `resolveSportConfig()`.
+- **Settings UI**: `SettingsDrawer` ("Typy sportů") now displays and edits `Min hráčů` alongside `Max hráčů` and `Výchozí cena`, validating `1 <= minPlayers <= maxPlayers`. `CreateEventModal` shows `Min` and `Max hráčů` in its sport info line.
+- **API & Storage Normalization**: `api/sport-configs.ts` (`GET`/`PUT`) and `services/storage.ts` normalize legacy configs missing `minPlayers` and clamp values within `[1, maxPlayers]`.
+- **EventDetail Warning Banner**: Displays `min-players-warning-banner` at the top of the main content area (visible on desktop and all mobile tabs) for upcoming events when `countJoined < minPlayers`.
+- **EventCard Badge**: Displays `min-players-badge` (`Chybí X do min.`) on upcoming event cards when below `minPlayers`.
+
+#### 🔄 EventList / EventCard Capacity Sync (`components/EventList.tsx`, `components/EventCard.tsx`, `components/EventDetail/EventDetail.tsx`)
+- **`EventList` → `EventCard` prop fix**: `EventList` now passes `sportConfigs={sportConfigs}` to `EventCard` so list capacity pills reflect team Settings instead of hardcoded defaults.
+- **Fallback fix**: `EventDetail` uses `resolveSportConfig(event.sportType, sportConfigs)` instead of falling back to hardcoded `'volejbal'` (`maxPlayers: 12`) when `sportConfigs` is empty.
+
+#### 🔧 Tooling & CI (`scripts/optimize-prod-photos.test.ts`, `setupTests.ts`)
+- Updated Vitest environment for `scripts/optimize-prod-photos.test.ts` to `node` (and guarded `window` references in `setupTests.ts`) for `jimp` 2.2.0 compatibility.
+
+#### ✅ Tests
+- Added coverage across `components/EventList.test.tsx`, `components/EventCard.test.tsx`, `components/EventDetail.test.tsx`, `components/SettingsDrawer.test.tsx`, `services/storage.test.ts`, and `tests/api/sport-configs.test.ts`.
 
 ### v1.13.0 — UX Architecture, Slide-Over Drawers, Athletic Login & Reload Toast (2026-10-13)
 
