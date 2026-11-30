@@ -23,7 +23,6 @@ const versions: { version: string; date: string; title: string; changes: ChangeE
         items: [
           'Nové nastavení minimálního počtu hráčů (minPlayers) pro každý sport v Nastavení → Typy sportů (výchozí hodnoty: Volejbal 6, Tenis 2, Badminton 2)',
           'Výrazný varovný banner v detailu nadcházející události (viditelný na desktopu i napříč všemi mobilními záložkami), dokud není dosažen minimální počet hráčů',
-          'Decentní štítek „Chybí X do min.“ přímo na kartě nadcházející události v seznamu zápasů',
         ],
       },
       {

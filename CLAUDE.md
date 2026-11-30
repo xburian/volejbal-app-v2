@@ -67,7 +67,7 @@ All domain types in `types.ts`: `SportEvent` (and deprecated `VolleyballEvent`),
 
 ## Testing
 
-- Vitest with `jsdom` default environment and React Testing Library (`46` test files, `584` passing tests + `2` skipped)
+- - Vitest with `jsdom` default environment and React Testing Library (`46` test files, `581` passing tests + `2` skipped)
 - Node CLI script tests using `jimp` 2.x (`scripts/optimize-prod-photos.test.ts`) opt into `// @vitest-environment node` (with `typeof window !== 'undefined'` guards in `setupTests.ts`) to avoid cross-realm `Uint8Array` `instanceof` mismatches in `jsdom`
 - Tests co-located with components (`*.test.tsx`) or under `tests/api/`
 - Storage tests use localStorage fallback (no Redis needed)
@@ -76,12 +76,11 @@ All domain types in `types.ts`: `SportEvent` (and deprecated `VolleyballEvent`),
 
 ### v1.15.0 — Event List Capacity Sync & Minimum Players Warnings (2026-11-30)
 
-#### ⚠️ Minimum Players Setting & Warnings (`types.ts`, `SettingsDrawer.tsx`, `EventDetail.tsx`, `EventCard.tsx`)
+#### ⚠️ Minimum Players Setting & Warnings (`types.ts`, `SettingsDrawer.tsx`, `EventDetail.tsx`)
 - **`SportConfig.minPlayers`**: Added `minPlayers?: number` with defaults (`volejbal: 6`, `tenis: 2`, `badminton: 2`) and helper functions `getDefaultMinPlayers()`, `normalizeSportConfig()`, and `resolveSportConfig()`.
 - **Settings UI**: `SettingsDrawer` ("Typy sportů") now displays and edits `Min hráčů` alongside `Max hráčů` and `Výchozí cena`, validating `1 <= minPlayers <= maxPlayers`. `CreateEventModal` shows `Min` and `Max hráčů` in its sport info line.
 - **API & Storage Normalization**: `api/sport-configs.ts` (`GET`/`PUT`) and `services/storage.ts` normalize legacy configs missing `minPlayers` and clamp values within `[1, maxPlayers]`.
 - **EventDetail Warning Banner**: Displays `min-players-warning-banner` at the top of the main content area (visible on desktop and all mobile tabs) for upcoming events when `countJoined < minPlayers`.
-- **EventCard Badge**: Displays `min-players-badge` (`Chybí X do min.`) on upcoming event cards when below `minPlayers`.
 
 #### 🔄 EventList / EventCard Capacity Sync (`components/EventList.tsx`, `components/EventCard.tsx`, `components/EventDetail/EventDetail.tsx`)
 - **`EventList` → `EventCard` prop fix**: `EventList` now passes `sportConfigs={sportConfigs}` to `EventCard` so list capacity pills reflect team Settings instead of hardcoded defaults.
