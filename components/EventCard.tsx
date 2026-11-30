@@ -1,6 +1,6 @@
 import React from 'react';
-import { SportEvent, SPORT_EMOJI, SportType, SportConfig, DEFAULT_SPORT_CONFIGS } from '../types';
-import { Trash2, ChevronRight } from 'lucide-react';
+import { SportEvent, SPORT_EMOJI, SportType, SportConfig, resolveSportConfig } from '../types';
+import { Trash2, ChevronRight, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import { cs } from 'date-fns/locale';
 
@@ -28,16 +28,15 @@ export const EventCard: React.FC<EventCardProps> = ({
   const sportType = (event.sportType ?? 'volejbal') as SportType;
   const emoji = SPORT_EMOJI[sportType] ?? '🏅';
 
-  // Capacity calculation
-  const effectiveMax = Math.max(
-    1,
-    maxPlayers ??
-      sportConfigs?.find(c => c.type === sportType)?.maxPlayers ??
-      DEFAULT_SPORT_CONFIGS.find(c => c.type === sportType)?.maxPlayers ??
-      12
-  );
+  // Capacity & minimum players calculation
+  const resolvedConfig = resolveSportConfig(sportType, sportConfigs);
+  const effectiveMax = Math.max(1, maxPlayers ?? resolvedConfig.maxPlayers);
+  const effectiveMin = Math.min(effectiveMax, resolvedConfig.minPlayers);
   const spotsRemaining = Math.max(0, effectiveMax - joinedCount);
   const isFull = joinedCount >= effectiveMax;
+  const isPastEvent = new Date(event.date + 'T23:59:59') < new Date();
+  const missingToMin = Math.max(0, effectiveMin - joinedCount);
+  const isBelowMin = !isPastEvent && missingToMin > 0;
 
   let capacityText: string;
   let capacityStyle: string;
@@ -91,7 +90,17 @@ export const EventCard: React.FC<EventCardProps> = ({
 
       <div className="flex items-center justify-between text-xs sm:text-sm text-slate-500 mt-1 gap-2 flex-wrap">
         <span className="truncate max-w-[140px] sm:max-w-[180px] text-slate-600 font-medium">{event.location}</span>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+          {isBelowMin && (
+            <span
+              data-testid="min-players-badge"
+              title={`Minimálně ${effectiveMin} hráčů pro hru (přihlášeno ${joinedCount})`}
+              className="text-xs font-medium px-2 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200 inline-flex items-center gap-1"
+            >
+              <AlertTriangle size={11} />
+              Chybí {missingToMin} do min.
+            </span>
+          )}
           <span
             data-testid="capacity-pill"
             className={`text-xs font-medium px-2 py-0.5 rounded-full border ${capacityStyle}`}

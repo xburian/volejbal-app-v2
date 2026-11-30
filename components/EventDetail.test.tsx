@@ -1747,4 +1747,128 @@ describe('EventDetail Component', () => {
       expect(tabRoster.className).toContain('bg-white');
     });
   });
+
+  describe('Minimum players warning banner & sportConfig resolution', () => {
+    const baseUser: User = { id: 'u-viewer', name: 'Viewer' };
+
+    const makeFutureEvent = (overrides: Partial<SportEvent> = {}): SportEvent => ({
+      id: 'evt-min-1',
+      title: 'Budoucí Volejbal',
+      date: '2099-06-15',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 1000,
+      accountNumber: '',
+      sportType: 'volejbal',
+      participants: [
+        { userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false },
+        { userId: 'u2', name: 'Bob', status: 'joined', hasPaid: false },
+      ],
+      ...overrides,
+    });
+
+    it('renders minimum players warning banner when upcoming event is below minPlayers', () => {
+      const evt = makeFutureEvent();
+      render(
+        <EventDetail
+          event={evt}
+          currentUser={baseUser}
+          onUpdate={vi.fn()}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[evt]}
+          onDelete={vi.fn()}
+        />
+      );
+
+      const banner = screen.getByTestId('min-players-warning-banner');
+      expect(banner).toBeInTheDocument();
+      expect(banner).toHaveTextContent('Nedostatek hráčů (přihlášeno 2 z min. 6)');
+      expect(banner).toHaveTextContent('chybí ještě 4 hráči');
+    });
+
+    it('hides warning banner once joined count reaches minPlayers', () => {
+      const evt = makeFutureEvent({
+        participants: Array.from({ length: 6 }, (_, i) => ({
+          userId: `u${i + 1}`,
+          name: `Player ${i + 1}`,
+          status: 'joined' as const,
+          hasPaid: false,
+        })),
+      });
+
+      render(
+        <EventDetail
+          event={evt}
+          currentUser={baseUser}
+          onUpdate={vi.fn()}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[evt]}
+          onDelete={vi.fn()}
+        />
+      );
+
+      expect(screen.queryByTestId('min-players-warning-banner')).not.toBeInTheDocument();
+    });
+
+    it('hides warning banner for past events', () => {
+      const evt = makeFutureEvent({ date: '2020-06-15' });
+      render(
+        <EventDetail
+          event={evt}
+          currentUser={baseUser}
+          onUpdate={vi.fn()}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[evt]}
+          onDelete={vi.fn()}
+        />
+      );
+
+      expect(screen.queryByTestId('min-players-warning-banner')).not.toBeInTheDocument();
+    });
+
+    it('uses custom minPlayers from sportConfigs and resolves sport defaults when sportConfigs is empty', () => {
+      const customConfigs = [
+        { type: 'volejbal' as const, label: 'Volejbal', maxPlayers: 10, minPlayers: 8, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
+      ];
+      const evt = makeFutureEvent();
+      const { rerender } = render(
+        <EventDetail
+          event={evt}
+          currentUser={baseUser}
+          onUpdate={vi.fn()}
+          bankAccounts={[]}
+          sportConfigs={customConfigs}
+          allEvents={[evt]}
+          onDelete={vi.fn()}
+        />
+      );
+
+      expect(screen.getByTestId('min-players-warning-banner')).toHaveTextContent('přihlášeno 2 z min. 8');
+
+      // When sportConfigs is empty, a tenis event should still resolve tenis defaults (max 4, min 2)
+      const tenisEvt = makeFutureEvent({
+        id: 'evt-tenis',
+        sportType: 'tenis',
+        participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false }],
+      });
+      rerender(
+        <EventDetail
+          event={tenisEvt}
+          currentUser={baseUser}
+          onUpdate={vi.fn()}
+          bankAccounts={[]}
+          sportConfigs={[]}
+          allEvents={[tenisEvt]}
+          onDelete={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText(/Účastníci \(1\/4\)/)).toBeInTheDocument();
+      expect(screen.getByTestId('min-players-warning-banner')).toHaveTextContent('přihlášeno 1 z min. 2');
+      expect(screen.getByTestId('min-players-warning-banner')).toHaveTextContent('chybí ještě 1 hráč.');
+    });
+  });
 });

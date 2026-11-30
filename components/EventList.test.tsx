@@ -203,6 +203,33 @@ describe('EventList', () => {
       );
       expect(screen.getByText('Žádné události pro vybraný sport.')).toBeInTheDocument();
     });
+
+    it('passes sportConfigs down to EventCard for accurate capacity and minPlayers', () => {
+      const customConfigs = [
+        { type: 'volejbal' as const, label: 'Volejbal', maxPlayers: 10, minPlayers: 6, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
+      ];
+      const upcomingEvent: SportEvent = {
+        ...makeEvent('e-custom', 'Volejbal Custom', 'volejbal'),
+        date: '2099-05-10',
+        participants: [
+          { userId: 'u1', name: 'A', status: 'joined', hasPaid: false },
+          { userId: 'u2', name: 'B', status: 'joined', hasPaid: false },
+        ],
+      };
+
+      render(
+        <EventList
+          {...baseProps}
+          events={[upcomingEvent]}
+          sportConfigs={customConfigs}
+        />
+      );
+
+      // maxPlayers 10 - 2 joined = 8 (not default 12 - 2 = 10)
+      expect(screen.getByTestId('capacity-pill')).toHaveTextContent('8 volných míst');
+      // minPlayers 6 - 2 joined = 4 missing
+      expect(screen.getByTestId('min-players-badge')).toHaveTextContent('Chybí 4 do min.');
+    });
   });
 });
 
