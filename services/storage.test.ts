@@ -405,18 +405,28 @@ describe('Storage Service (localStorage)', () => {
       expect(configs.length).toBeGreaterThan(0);
       expect(configs[0].type).toBe('volejbal');
       expect(configs[0].maxPlayers).toBe(12);
+      expect(configs[0].minPlayers).toBe(6);
     });
 
-    it('persists and retrieves updated configs', async () => {
+    it('persists and retrieves updated configs and normalizes legacy minPlayers', async () => {
+      localStorage.setItem('sport_configs_db_v1', JSON.stringify([
+        { type: 'volejbal', label: 'Volejbal', maxPlayers: 10, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
+        { type: 'tenis', label: 'Tenis', maxPlayers: 4, defaultCost: 500, defaultLocation: 'Tenisový kurt', teamSize: 2 },
+      ]));
+
       const configs = await storage.getSportConfigs();
+      expect(configs.find(c => c.type === 'volejbal')?.minPlayers).toBe(6);
+      expect(configs.find(c => c.type === 'tenis')?.minPlayers).toBe(2);
+
       const updated = configs.map(c =>
-        c.type === 'tenis' ? { ...c, maxPlayers: 6 } : c
+        c.type === 'tenis' ? { ...c, maxPlayers: 6, minPlayers: 4 } : c
       );
       await storage.updateSportConfigs(updated);
 
       const fetched = await storage.getSportConfigs();
       const tenis = fetched.find(c => c.type === 'tenis');
       expect(tenis?.maxPlayers).toBe(6);
+      expect(tenis?.minPlayers).toBe(4);
     });
   });
 

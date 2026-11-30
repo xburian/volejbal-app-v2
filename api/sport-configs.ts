@@ -16,10 +16,22 @@ interface ApiResponse extends ServerResponse {
 const VALID_SPORT_TYPES = ['volejbal', 'tenis', 'badminton'] as const;
 
 const DEFAULT_SPORT_CONFIGS = [
-  { type: 'volejbal', label: 'Volejbal', maxPlayers: 12, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
-  { type: 'tenis', label: 'Tenis', maxPlayers: 4, defaultCost: 500, defaultLocation: 'Tenisový kurt', teamSize: 2 },
-  { type: 'badminton', label: 'Badminton', maxPlayers: 4, defaultCost: 400, defaultLocation: 'Sportovní centrum', teamSize: 2 },
+  { type: 'volejbal', label: 'Volejbal', maxPlayers: 12, minPlayers: 6, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
+  { type: 'tenis', label: 'Tenis', maxPlayers: 4, minPlayers: 2, defaultCost: 500, defaultLocation: 'Tenisový kurt', teamSize: 2 },
+  { type: 'badminton', label: 'Badminton', maxPlayers: 4, minPlayers: 2, defaultCost: 400, defaultLocation: 'Sportovní centrum', teamSize: 2 },
 ];
+
+function normalizeConfigs(configs: any[]) {
+  return configs
+    .filter((c: any) => VALID_SPORT_TYPES.includes(c.type))
+    .map((c: any) => {
+      const def = DEFAULT_SPORT_CONFIGS.find(d => d.type === c.type);
+      const maxPlayers = Math.max(2, Number(c.maxPlayers) || def?.maxPlayers || 2);
+      const rawMin = Number(c.minPlayers ?? def?.minPlayers ?? 2);
+      const minPlayers = Math.min(maxPlayers, Math.max(1, Number.isFinite(rawMin) && rawMin > 0 ? rawMin : (def?.minPlayers ?? 2)));
+      return { ...c, maxPlayers, minPlayers };
+    });
+}
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   try {
@@ -49,16 +61,14 @@ async function handleGet(res: ApiResponse, teamId: string) {
   const teamConfigs: any = await redis.get(`team:${teamId}:sportconfigs`);
   if (teamConfigs) {
     const parsed: any[] = typeof teamConfigs === 'string' ? JSON.parse(teamConfigs) : teamConfigs;
-    const filtered = parsed.filter((c: any) => VALID_SPORT_TYPES.includes(c.type));
-    return res.status(200).json(filtered);
+    return res.status(200).json(normalizeConfigs(parsed));
   }
 
   // Fallback to legacy global configs
   const globalConfigs: any = await redis.get('sportconfigs');
   if (globalConfigs) {
     const parsed: any[] = typeof globalConfigs === 'string' ? JSON.parse(globalConfigs) : globalConfigs;
-    const filtered = parsed.filter((c: any) => VALID_SPORT_TYPES.includes(c.type));
-    return res.status(200).json(filtered);
+    return res.status(200).json(normalizeConfigs(parsed));
   }
 
   // Default fallback
@@ -71,7 +81,7 @@ async function handlePut(req: ApiRequest, res: ApiResponse, teamId: string) {
     return res.status(400).json({ error: 'Body must be an array of sport configs' });
   }
   // Only persist configs whose type is in the allow-list
-  const validConfigs = configs.filter((c: any) => VALID_SPORT_TYPES.includes(c.type));
+  const validConfigs = normalizeConfigs(configs);
   await redis.set(`team:${teamId}:sportconfigs`, JSON.stringify(validConfigs));
   return res.status(200).json(validConfigs);
 }

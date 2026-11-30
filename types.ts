@@ -19,6 +19,7 @@ export interface SportConfig {
   type: SportType;
   label: string;
   maxPlayers: number;
+  minPlayers?: number;
   defaultCost: number;
   defaultLocation: string;
   /** null = split evenly into 2 teams, number = fixed team size (e.g. 2 for doubles) */
@@ -26,10 +27,39 @@ export interface SportConfig {
 }
 
 export const DEFAULT_SPORT_CONFIGS: SportConfig[] = [
-  { type: 'volejbal', label: 'Volejbal', maxPlayers: 12, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
-  { type: 'tenis', label: 'Tenis', maxPlayers: 4, defaultCost: 500, defaultLocation: 'Tenisový kurt', teamSize: 2 },
-  { type: 'badminton', label: 'Badminton', maxPlayers: 4, defaultCost: 400, defaultLocation: 'Sportovní centrum', teamSize: 2 },
+  { type: 'volejbal', label: 'Volejbal', maxPlayers: 12, minPlayers: 6, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
+  { type: 'tenis', label: 'Tenis', maxPlayers: 4, minPlayers: 2, defaultCost: 500, defaultLocation: 'Tenisový kurt', teamSize: 2 },
+  { type: 'badminton', label: 'Badminton', maxPlayers: 4, minPlayers: 2, defaultCost: 400, defaultLocation: 'Sportovní centrum', teamSize: 2 },
 ];
+
+export type ResolvedSportConfig = SportConfig & { minPlayers: number };
+
+/** Default minimum players required for a sport type */
+export const getDefaultMinPlayers = (sportType: SportType = 'volejbal'): number =>
+  DEFAULT_SPORT_CONFIGS.find(c => c.type === sportType)?.minPlayers ?? 2;
+
+/** Normalize a SportConfig so maxPlayers >= 1 and minPlayers is within [1, maxPlayers] */
+export const normalizeSportConfig = (config: SportConfig): ResolvedSportConfig => {
+  const maxPlayers = Math.max(1, Number(config.maxPlayers) || 1);
+  const fallbackMin = getDefaultMinPlayers(config.type);
+  const rawMin = config.minPlayers ?? fallbackMin;
+  const parsedMin = Number(rawMin);
+  const minPlayers = Math.min(maxPlayers, Math.max(1, Number.isFinite(parsedMin) && parsedMin > 0 ? parsedMin : fallbackMin));
+  return { ...config, maxPlayers, minPlayers };
+};
+
+/** Resolve the effective SportConfig for a sport type from configured list or defaults */
+export const resolveSportConfig = (
+  sportType: SportType | undefined,
+  sportConfigs: SportConfig[] = [],
+): ResolvedSportConfig => {
+  const type = sportType ?? 'volejbal';
+  const found =
+    sportConfigs.find(c => c.type === type) ??
+    DEFAULT_SPORT_CONFIGS.find(c => c.type === type) ??
+    DEFAULT_SPORT_CONFIGS[0];
+  return normalizeSportConfig(found);
+};
 
 export interface Team {
   id: string;

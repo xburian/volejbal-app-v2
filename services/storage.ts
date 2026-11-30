@@ -1,4 +1,4 @@
-import { SportEvent, User, AttendanceRecord, Participant, BankAccount, SportConfig, SportType, VALID_SPORT_TYPES, DEFAULT_SPORT_CONFIGS, Issue, Team, TeamAuthResponse, CompactedStats, SportStatsBundle, UserStats, PlayerFormTrend, NemesisData, ClutchData } from '../types';
+import { SportEvent, User, AttendanceRecord, Participant, BankAccount, SportConfig, SportType, VALID_SPORT_TYPES, DEFAULT_SPORT_CONFIGS, normalizeSportConfig, Issue, Team, TeamAuthResponse, CompactedStats, SportStatsBundle, UserStats, PlayerFormTrend, NemesisData, ClutchData } from '../types';
 import {
   computeUserStats, computeEloRatings, computeFormTrend, computeDayHeatmap,
   computeNemesis, computeClutchFactor, computeReliabilityScore, computeLeaderboard,
@@ -540,9 +540,11 @@ export const createBankAccount = async (
 
 // --- Sport Configs ---
 
-/** Only keep configs whose type is in the valid allow-list */
+/** Only keep configs whose type is in the valid allow-list and normalize min/max players */
 const filterValidConfigs = (configs: SportConfig[]): SportConfig[] =>
-  configs.filter(c => (VALID_SPORT_TYPES as readonly string[]).includes(c.type));
+  configs
+    .filter(c => (VALID_SPORT_TYPES as readonly string[]).includes(c.type))
+    .map(normalizeSportConfig);
 
 export const getSportConfigs = async (): Promise<SportConfig[]> => {
   if (!useApi()) {

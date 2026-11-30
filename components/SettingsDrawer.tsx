@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { BankAccount, User, SportConfig, SportType, VALID_SPORT_TYPES, SPORT_EMOJI, maskAccountNumber, Team } from '../types';
+import { BankAccount, User, SportConfig, SportType, VALID_SPORT_TYPES, SPORT_EMOJI, maskAccountNumber, Team, normalizeSportConfig } from '../types';
 import * as storage from '../services/storage';
 import { compressImageFile } from '../utils/imageCompression';
 import { 
@@ -56,6 +56,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
   // Sport config editing
   const [editingSport, setEditingSport] = useState<string | null>(null);
+  const [tempMinPlayers, setTempMinPlayers] = useState('0');
   const [tempMaxPlayers, setTempMaxPlayers] = useState('0');
   const [tempDefaultCost, setTempDefaultCost] = useState('0');
 
@@ -228,9 +229,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
   const handleSaveSportConfig = async (type: string) => {
     const maxPlayersNum = Math.max(2, Number(tempMaxPlayers) || 2);
+    const minPlayersNum = Number(tempMinPlayers) || 0;
+    if (minPlayersNum < 1 || minPlayersNum > maxPlayersNum) {
+      setError(`Minimální počet hráčů musí být mezi 1 a ${maxPlayersNum}.`);
+      return;
+    }
     const defaultCostNum = Math.max(0, Number(tempDefaultCost) || 0);
     const updated = sportConfigs.map(c =>
-      c.type === type ? { ...c, maxPlayers: maxPlayersNum, defaultCost: defaultCostNum } : c
+      c.type === type ? { ...c, minPlayers: minPlayersNum, maxPlayers: maxPlayersNum, defaultCost: defaultCostNum } : c
     );
     setIsLoading(true);
     setError(null);
@@ -618,12 +624,27 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </h4>
 
               <div className="space-y-2">
-                {sportConfigs.map(config => (
+                {sportConfigs.map(rawConfig => {
+                  const config = normalizeSportConfig(rawConfig);
+                  return (
                   <div key={config.type} className="bg-slate-50 border border-slate-200 rounded-lg p-3" data-testid={`sport-config-${config.type}`}>
                     {editingSport === config.type ? (
                       <div className="space-y-2">
                         <p className="font-medium text-slate-800 text-sm">{config.label}</p>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-0.5">Min hráčů</label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              placeholder="1"
+                              value={tempMinPlayers}
+                              onChange={e => setTempMinPlayers(e.target.value.replace(/\D/g, ''))}
+                              className="w-full px-2 py-1 border border-blue-300 rounded text-sm focus:ring-1 focus:ring-blue-200 outline-none placeholder:text-slate-300"
+                              data-testid={`sport-min-players-input-${config.type}`}
+                            />
+                          </div>
                           <div>
                             <label className="block text-xs text-slate-500 mb-0.5">Max hráčů</label>
                             <input
@@ -673,13 +694,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         <div>
                           <p className="font-medium text-slate-800 text-sm">{config.label}</p>
                           <p className="text-xs text-slate-500">
-                            Max: {config.maxPlayers} hráčů • {config.defaultCost} Kč
+                            Min: {config.minPlayers} • Max: {config.maxPlayers} hráčů • {config.defaultCost} Kč
                             {config.teamSize && ` • Tým: ${config.teamSize}`}
                           </p>
                         </div>
                         <button
                           onClick={() => {
                             setEditingSport(config.type);
+                            setTempMinPlayers(String(config.minPlayers));
                             setTempMaxPlayers(String(config.maxPlayers));
                             setTempDefaultCost(String(config.defaultCost));
                           }}
@@ -691,7 +713,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

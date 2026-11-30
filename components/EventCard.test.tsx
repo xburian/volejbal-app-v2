@@ -235,4 +235,24 @@ describe('EventCard', () => {
       expect(costBadge).toHaveTextContent('0 Kč');
     });
   });
+
+  describe('Settings sportConfigs', () => {
+    it('uses maxPlayers from sportConfigs instead of hardcoded default and does not render missing-min badge', () => {
+      const customConfigs = [
+        { type: 'volejbal' as const, label: 'Volejbal', maxPlayers: 10, minPlayers: 6, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
+      ];
+      // 2 joined out of configured 10 => 8 volných míst
+      render(
+        <EventCard
+          event={{ ...mockEvent, date: '2099-03-30' }}
+          isSelected={false}
+          onSelect={vi.fn()}
+          onDelete={vi.fn()}
+          sportConfigs={customConfigs}
+        />
+      );
+      expect(screen.getByTestId('capacity-pill')).toHaveTextContent('8 volných míst');
+      expect(screen.queryByTestId('min-players-badge')).not.toBeInTheDocument();
+    });
+  });
 });
