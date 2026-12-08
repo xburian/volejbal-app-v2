@@ -60,7 +60,8 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
       <button
         onClick={() => participants.handleStatusChange(currentUser.id, 'joined')}
         disabled={participants.savingUsers.has(currentUser.id)}
-        className={`w-full mb-4 py-3 text-white rounded-xl font-bold shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed ${
+        data-testid="participant-list-join-btn"
+        className={`hidden md:flex w-full mb-4 py-3 text-white rounded-xl font-bold shadow-md transition-all items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed ${
           isAtCapacity
             ? 'bg-amber-500 hover:bg-amber-600 shadow-amber-200'
             : 'bg-blue-600 hover:bg-blue-700 shadow-blue-200'
@@ -154,19 +155,24 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
                     {p.name} {isMe && '(Já)'}
                   </p>
                   {isMe ? (
-                    <div className="flex gap-2 text-xs mt-0.5">
-                      <button
-                        disabled={isSaving || isPastEvent}
-                        onClick={() => participants.handleStatusChange(p.userId, 'joined')}
-                        className={`hover:underline disabled:opacity-50 disabled:cursor-not-allowed ${p.status === 'joined' ? 'font-bold text-green-600' : 'text-slate-400'}`}
-                      >Jdu</button>
-                      <span className="text-slate-300">|</span>
-                      <button
-                        disabled={isSaving || isPastEvent}
-                        onClick={() => participants.handleStatusChange(p.userId, 'declined')}
-                        className={`hover:underline disabled:opacity-50 disabled:cursor-not-allowed ${p.status === 'declined' ? 'font-bold text-red-600' : 'text-slate-400'}`}
-                      >Nejdu</button>
-                    </div>
+                    <>
+                      <div className="hidden md:flex gap-2 text-xs mt-0.5">
+                        <button
+                          disabled={isSaving || isPastEvent}
+                          onClick={() => participants.handleStatusChange(p.userId, 'joined')}
+                          className={`hover:underline disabled:opacity-50 disabled:cursor-not-allowed ${p.status === 'joined' ? 'font-bold text-green-600' : 'text-slate-400'}`}
+                        >Jdu</button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          disabled={isSaving || isPastEvent}
+                          onClick={() => participants.handleStatusChange(p.userId, 'declined')}
+                          className={`hover:underline disabled:opacity-50 disabled:cursor-not-allowed ${p.status === 'declined' ? 'font-bold text-red-600' : 'text-slate-400'}`}
+                        >Nejdu</button>
+                      </div>
+                      <div className="md:hidden text-xs mt-0.5 font-medium text-blue-700">
+                        {p.status === 'joined' ? 'Jde hrát' : p.status === 'declined' ? 'Nejde' : p.status === 'waitlist' ? 'Čeká na místo' : 'Možná'}
+                      </div>
+                    </>
                   ) : (
                     <div className="text-xs mt-0.5 font-medium text-slate-500 flex items-center gap-1">
                       {p.status === 'joined' ? 'Jde hrát' : p.status === 'declined' ? 'Nejde' : p.status === 'waitlist' ? 'Čeká na místo' : 'Možná'}

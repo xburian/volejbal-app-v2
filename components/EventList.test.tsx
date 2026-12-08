@@ -204,6 +204,31 @@ describe('EventList', () => {
       expect(screen.getByText('Žádné události pro vybraný sport.')).toBeInTheDocument();
     });
 
+    it('passes sportConfigs to EventCard so capacity matches configured maxPlayers', () => {
+      const eventWith10Joined: SportEvent = {
+        ...makeEvent('e-cap', 'Volejbal Cap', 'volejbal'),
+        participants: Array.from({ length: 10 }, (_, i) => ({
+          userId: `u${i}`,
+          name: `Player ${i}`,
+          status: 'joined' as const,
+          hasPaid: false,
+        })),
+      };
+      const customConfigs = DEFAULT_SPORT_CONFIGS.map(c =>
+        c.type === 'volejbal' ? { ...c, maxPlayers: 10 } : c
+      );
+
+      render(
+        <EventList
+          {...baseProps}
+          events={[eventWith10Joined]}
+          sportConfigs={customConfigs}
+        />
+      );
+
+      expect(screen.getByTestId('capacity-pill')).toHaveTextContent('Plno');
+    });
+
     it('passes sportConfigs down to EventCard for accurate capacity', () => {
       const customConfigs = [
         { type: 'volejbal' as const, label: 'Volejbal', maxPlayers: 10, minPlayers: 6, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },

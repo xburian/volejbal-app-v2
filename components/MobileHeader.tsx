@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trophy, LogOut, ArrowLeft, RefreshCw, Users } from 'lucide-react';
+import { Trophy, ArrowLeft, RefreshCw } from 'lucide-react';
 import { MobileView } from './MobileBottomNav';
 import { User, SportEvent, Team } from '../types';
 
@@ -22,8 +22,8 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
   selectedEvent,
   currentTeam,
   onBack,
-  onLogout,
-  onLogoutTeam,
+  onLogout: _onLogout,
+  onLogoutTeam: _onLogoutTeam,
   onRefresh,
   onOpenMenu,
   isRefreshing = false,
@@ -167,26 +167,6 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
                   <RefreshCw size={18} className={`transition-transform ${isRefreshing ? 'animate-spin text-cyan-200' : ''}`} />
                 </button>
               )}
-
-              {onLogoutTeam && (
-                <button
-                  data-testid="mobile-logout-team"
-                  onClick={onLogoutTeam}
-                  className="w-11 h-11 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 transition-all flex items-center justify-center text-white border border-white/15 shrink-0 cursor-pointer shadow-sm"
-                  title="Změnit tým"
-                >
-                  <Users size={18} />
-                </button>
-              )}
-
-              <button
-                data-testid="mobile-logout"
-                onClick={onLogout}
-                className="w-11 h-11 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 transition-all flex items-center justify-center text-white border border-white/15 shrink-0 cursor-pointer shadow-sm"
-                title="Odhlásit hráče"
-              >
-                <LogOut size={18} />
-              </button>
             </div>
           </>
         )}

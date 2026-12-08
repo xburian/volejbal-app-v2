@@ -74,7 +74,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
     <div data-testid="player-dashboard" className="space-y-6 pb-20 max-w-4xl mx-auto">
       {/* Top Header with Quick Settings Link */}
       <div className="flex items-center justify-between">
-        <div>
+        <div className="hidden md:block">
           <h1 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
             Můj hráčský profil
           </h1>
@@ -83,11 +83,11 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 ml-auto">
           {onClose && (
             <button
               onClick={onClose}
-              className="p-1.5 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 shadow-2xs text-xs active:scale-95 transition-all cursor-pointer"
+              className="hidden md:flex p-1.5 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 shadow-2xs text-xs active:scale-95 transition-all cursor-pointer"
               title="Zavřít profil"
               data-testid="player-dashboard-close"
             >
@@ -100,7 +100,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
             title="Nastavení účtu a aplikace"
           >
             <Settings size={15} />
-            <span className="hidden sm:inline">Nastavení</span>
+            <span>Nastavení</span>
           </button>
         </div>
       </div>
