@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { SportEvent, SportConfig, SportType, SPORT_EMOJI, BankAccount, maskAccountNumber } from '../types';
+import { SportEvent, SportConfig, SportType, SPORT_EMOJI, BankAccount, maskAccountNumber, resolveSportConfig } from '../types';
 import { X, Users, ChevronDown, Repeat } from 'lucide-react';
 import { format } from 'date-fns';
 import { generateRecurringDates, RecurrenceConfig } from '../utils/recurrence';
@@ -14,10 +14,10 @@ interface CreateEventModalProps {
 }
 
 export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate, onClose, onCreate, sportConfigs, bankAccounts = [] }) => {
-  const defaultConfig = sportConfigs[0] ?? { type: 'volejbal' as SportType, label: 'Volejbal', maxPlayers: 12, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null };
+  const defaultConfig = resolveSportConfig(sportConfigs[0]?.type ?? 'volejbal', sportConfigs);
 
   const [selectedSport, setSelectedSport] = useState<SportType>(defaultConfig.type);
-  const currentConfig = sportConfigs.find(c => c.type === selectedSport) ?? defaultConfig;
+  const currentConfig = resolveSportConfig(selectedSport, sportConfigs);
 
   // Pre-select first bank account if available
   const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>(bankAccounts[0]?.id ?? '');
@@ -136,7 +136,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate
               </div>
               <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500" data-testid="sport-info">
                 <Users size={12} />
-                Max hráčů: {currentConfig.maxPlayers}
+                Min: {currentConfig.minPlayers} • Max hráčů: {currentConfig.maxPlayers}
                 {currentConfig.teamSize && (
                   <span className="ml-2">• Tým: {currentConfig.teamSize} hráči</span>
                 )}

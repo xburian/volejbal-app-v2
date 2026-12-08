@@ -12,6 +12,7 @@ vi.mock('../services/storage', () => ({
   getBankAccounts: vi.fn().mockResolvedValue([]),
   createBankAccount: vi.fn(),
   changeTeamPassword: vi.fn(),
+  updateSportConfigs: vi.fn(async (configs) => configs),
 }));
 
 const mockUser: User = {
@@ -26,8 +27,8 @@ const mockTeam: Team = {
 };
 
 const mockSportConfigs: SportConfig[] = [
-  { type: 'volejbal', label: 'Volejbal', maxPlayers: 12, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
-  { type: 'tenis', label: 'Tenis', maxPlayers: 4, defaultCost: 500, defaultLocation: 'Kurty', teamSize: 2 },
+  { type: 'volejbal', label: 'Volejbal', maxPlayers: 12, minPlayers: 6, defaultCost: 1000, defaultLocation: 'Hala', teamSize: null },
+  { type: 'tenis', label: 'Tenis', maxPlayers: 4, minPlayers: 2, defaultCost: 500, defaultLocation: 'Kurty', teamSize: 2 },
 ];
 
 const mockAccounts: BankAccount[] = [
@@ -172,5 +173,43 @@ describe('SettingsDrawer Component', () => {
     
     expect(onClose).toHaveBeenCalled();
     expect(onShowIssues).toHaveBeenCalled();
+  });
+
+  it('displays and updates minPlayers and maxPlayers in sport configs', async () => {
+    const storage = await import('../services/storage');
+    const onSportConfigsChange = vi.fn();
+    render(<SettingsDrawer {...defaultProps} initialTab="sports" onSportConfigsChange={onSportConfigsChange} />);
+
+    expect(screen.getByText(/Min: 6 • Max: 12 hráčů/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sport-edit-btn-volejbal'));
+    const minInput = screen.getByTestId('sport-min-players-input-volejbal');
+    const maxInput = screen.getByTestId('sport-max-players-input-volejbal');
+
+    fireEvent.change(minInput, { target: { value: '8' } });
+    fireEvent.change(maxInput, { target: { value: '10' } });
+    fireEvent.click(screen.getByTestId('sport-save-btn-volejbal'));
+
+    await vi.waitFor(() => {
+      expect(storage.updateSportConfigs).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'volejbal', minPlayers: 8, maxPlayers: 10 }),
+        ])
+      );
+      expect(onSportConfigsChange).toHaveBeenCalled();
+    });
+  });
+
+  it('rejects minPlayers greater than maxPlayers when saving sport config', async () => {
+    const storage = await import('../services/storage');
+    render(<SettingsDrawer {...defaultProps} initialTab="sports" />);
+
+    fireEvent.click(screen.getByTestId('sport-edit-btn-volejbal'));
+    fireEvent.change(screen.getByTestId('sport-min-players-input-volejbal'), { target: { value: '14' } });
+    fireEvent.change(screen.getByTestId('sport-max-players-input-volejbal'), { target: { value: '10' } });
+    fireEvent.click(screen.getByTestId('sport-save-btn-volejbal'));
+
+    expect(screen.getByText('Minimální počet hráčů musí být mezi 1 a 10.')).toBeInTheDocument();
+    expect(storage.updateSportConfigs).not.toHaveBeenCalled();
   });
 });

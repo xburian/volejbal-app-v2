@@ -1,5 +1,5 @@
 import React from 'react';
-import { SportEvent, SPORT_EMOJI, SportType, SportConfig, DEFAULT_SPORT_CONFIGS } from '../types';
+import { SportEvent, SPORT_EMOJI, SportType, SportConfig, resolveSportConfig } from '../types';
 import { Trash2, ChevronRight } from 'lucide-react';
 import { format } from 'date-fns';
 import { cs } from 'date-fns/locale';
@@ -29,13 +29,8 @@ export const EventCard: React.FC<EventCardProps> = ({
   const emoji = SPORT_EMOJI[sportType] ?? '🏅';
 
   // Capacity calculation
-  const effectiveMax = Math.max(
-    1,
-    maxPlayers ??
-      sportConfigs?.find(c => c.type === sportType)?.maxPlayers ??
-      DEFAULT_SPORT_CONFIGS.find(c => c.type === sportType)?.maxPlayers ??
-      12
-  );
+  const resolvedConfig = resolveSportConfig(sportType, sportConfigs);
+  const effectiveMax = Math.max(1, maxPlayers ?? resolvedConfig.maxPlayers);
   const spotsRemaining = Math.max(0, effectiveMax - joinedCount);
   const isFull = joinedCount >= effectiveMax;
 

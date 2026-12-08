@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, Zap, CheckCircle2, Smartphone, Layout, FlaskConical, CreditCard, ArrowLeft, Trophy, BookOpen, UserCircle, BarChart3, Target, Puzzle, RefreshCw, Repeat2, Link, PawPrint, Swords, Download, Ticket, Bug, MessageSquarePlus, Eye, Clock } from 'lucide-react';
+import { Sparkles, Zap, CheckCircle2, Smartphone, Layout, FlaskConical, CreditCard, ArrowLeft, Trophy, BookOpen, UserCircle, BarChart3, Target, Puzzle, RefreshCw, Repeat2, Link, PawPrint, Swords, Download, Ticket, Bug, MessageSquarePlus, Eye, Clock, AlertTriangle, Users } from 'lucide-react';
 
 interface ReleaseNotesPageProps {
   onClose: () => void;
@@ -12,6 +12,37 @@ interface ChangeEntry {
 }
 
 const versions: { version: string; date: string; title: string; changes: ChangeEntry[] }[] = [
+  {
+    version: '1.15.0',
+    date: '30. 11. 2026',
+    title: 'Minimální počet hráčů, sjednocení kapacity & mobilní detail zápasu',
+    changes: [
+      {
+        icon: <AlertTriangle size={16} />,
+        title: 'Minimální počet hráčů & upozornění',
+        items: [
+          'Nové nastavení minimálního počtu hráčů (minPlayers) pro každý sport v Nastavení → Typy sportů (výchozí hodnoty: Volejbal 6, Tenis 2, Badminton 2)',
+          'Výrazný varovný banner v detailu nadcházející události (viditelný na desktopu i napříč všemi mobilními záložkami), dokud není dosažen minimální počet hráčů',
+        ],
+      },
+      {
+        icon: <Users size={16} />,
+        title: 'Sjednocení kapacity v seznamu a detailu události',
+        items: [
+          'Seznam událostí (EventList / EventCard) nyní spolehlivě přebírá nakonfigurovaný limit Max hráčů z nastavení týmu stejně jako detail události',
+          'Sjednocená logika načítání konfigurace sportu (resolveSportConfig) včetně správných výchozích hodnot pro jednotlivé sporty',
+        ],
+      },
+      {
+        icon: <Smartphone size={16} />,
+        title: 'Mobilní detail události & plynulá navigace',
+        items: [
+          'Připnutý přepínač záložek (Účastníci / Týmy & Skóre / Platba) se směrovou animací přechodu a podporou přejetí prstem (swipe)',
+          'Sbalitelný informační banner hlavičky v mobilním detailu události pro více místa na obsah',
+        ],
+      },
+    ],
+  },
   {
     version: '1.14.0',
     date: '17. 10. 2026',

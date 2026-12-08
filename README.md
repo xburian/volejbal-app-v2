@@ -25,8 +25,9 @@ Moderní webová aplikace pro organizaci sportovních zápasů, správu docházk
 - Mazání a správa uživatelů s potvrzovacím dialogem a kaskádovým čištěním docházky.
 
 ### 🏆 Multisport & Herní pravidla
-- Podpora volejbalu, beach volejbalu, badmintonu, tenisu, spikeballu a dalších sportů.
-- Nastavení kapacity hráčů, náhradníků, min/max počtu týmů a pravidel vyrovnávání týmů (Team Balancer).
+- Podpora volejbalu, tenisu a badmintonu s vlastní konfigurací pro každý sport.
+- Nastavení minimálního i maximálního počtu hráčů (např. Volejbal min. 6 / max. 12), náhradníků a pravidel vyrovnávání týmů (Team Balancer).
+- Upozornění v detailu události při nedosažení minimálního počtu hráčů.
 - ELO rating systém, žebříčky a detailní statistiky výkonnosti a docházky.
 
 ### 📅 Události & Docházka
@@ -46,7 +47,7 @@ Moderní webová aplikace pro organizaci sportovních zápasů, správu docházk
 ## 🚀 Rychlý start (Quick Start)
 
 ### Požadavky
-- **Node.js 20+**
+- **Node.js 22+**
 - **npm** nebo **yarn**
 
 ### Lokální vývoj
@@ -84,5 +85,5 @@ npm test -- --run --coverage  # Spustí testy včetně reportu pokrytí
 npm run lint                  # Kontrola pomocí ESLint
 ```
 
-- **Testy:** **469 testů / 32 testovacích souborů (100 % pass rate)** ✅
+- **Testy:** **581 aktivních testů (+ 2 přeskočené) / 46 testovacích souborů** ✅
 - **Kvalita kódu:** Husky pre-commit hook vynucuje **`eslint --max-warnings=0`** na všech fázovaných souborech.

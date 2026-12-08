@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { SportEvent, User, BankAccount, SportConfig, SPORT_EMOJI } from '@/types.ts';
+import { SportEvent, User, BankAccount, SportConfig, SPORT_EMOJI, resolveSportConfig } from '@/types.ts';
 import { convertToCZIBAN } from '@/utils/iban.ts';
-import { Loader2, ChevronDown } from 'lucide-react';
+import { Loader2, ChevronDown, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import { cs } from 'date-fns/locale';
 
@@ -64,13 +64,10 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   }, [event.id, event.totalCost, event.location, event.time]);
 
   // ── Resolve sport config ──
-  const sportConfig = useMemo(() => {
-    const type = event.sportType ?? 'volejbal';
-    return sportConfigs.find(c => c.type === type) ?? {
-      type: 'volejbal' as const, label: 'Volejbal', maxPlayers: 12,
-      defaultCost: 1000, defaultLocation: 'Hala', teamSize: null,
-    };
-  }, [event.sportType, sportConfigs]);
+  const sportConfig = useMemo(
+    () => resolveSportConfig(event.sportType, sportConfigs),
+    [event.sportType, sportConfigs],
+  );
 
   // ── Derived participant data ──
   const sortedParticipants = useMemo(
@@ -86,6 +83,9 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   const costPerPerson = countJoined > 0 ? Math.ceil(event.totalCost / countJoined) : 0;
   const isAtCapacity = countJoined >= sportConfig.maxPlayers;
   const isPastEvent = new Date(event.date + 'T23:59:59') < new Date();
+  const minPlayers = sportConfig.minPlayers;
+  const missingForMin = Math.max(0, minPlayers - countJoined);
+  const isBelowMinPlayers = !isPastEvent && missingForMin > 0;
 
   // ── Bank account / QR derived data ──
   const selectedBankAccount = useMemo(() => {
@@ -420,6 +420,27 @@ export const EventDetail: React.FC<EventDetailProps> = ({
         onTouchCancel={handleTouchCancel}
         data-testid="event-detail-swipeable-content"
       >
+        {isBelowMinPlayers && (
+          <div
+            data-testid="min-players-warning-banner"
+            role="status"
+            className="mb-4 sm:mb-6 p-3.5 sm:p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3 text-amber-900"
+          >
+            <div className="bg-amber-100 text-amber-700 p-1.5 rounded-lg shrink-0 mt-0.5">
+              <AlertTriangle size={18} />
+            </div>
+            <div className="min-w-0">
+              <p className="font-bold text-sm">
+                Nedostatek hráčů (přihlášeno {countJoined} z min. {minPlayers})
+              </p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Do minimálního počtu hráčů pro hru chybí ještě {missingForMin}{' '}
+                {missingForMin === 1 ? 'hráč' : missingForMin < 5 ? 'hráči' : 'hráčů'}.
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="grid lg:grid-cols-2 gap-6 lg:gap-8">
           {/* Left Column: Participants & Teams */}
           <div className="flex flex-col gap-6">
