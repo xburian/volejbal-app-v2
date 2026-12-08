@@ -1535,6 +1535,29 @@ describe('EventDetail Component', () => {
       expect(tabPayment.className).toContain('bg-white');
     });
 
+    it('hides duplicate top join button on mobile when bottom action dock is present', () => {
+      const notJoinedEvent: SportEvent = {
+        ...mockEvent,
+        date: '2099-12-15',
+        participants: [],
+      };
+      render(
+        <EventDetail
+          event={notJoinedEvent}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[notJoinedEvent]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      const topJoinBtn = screen.getByTestId('participant-list-join-btn');
+      expect(topJoinBtn.className).toContain('hidden md:flex');
+      expect(screen.getByTestId('action-dock-join')).toBeInTheDocument();
+    });
+
     it('applies directional slide transition animations when switching tabs', async () => {
       const user = userEvent.setup();
       render(

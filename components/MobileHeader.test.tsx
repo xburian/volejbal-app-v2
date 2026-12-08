@@ -17,7 +17,7 @@ const mockEvent: SportEvent = {
 };
 
 describe('MobileHeader', () => {
-  it('shows app name and logout on calendar view', () => {
+  it('shows app name and no back button on calendar view', () => {
     render(
       <MobileHeader
         mobileView="calendar"
@@ -28,7 +28,8 @@ describe('MobileHeader', () => {
       />
     );
     expect(screen.getByText('Sport Plánovač')).toBeInTheDocument();
-    expect(screen.getByTestId('mobile-logout')).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-logout')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-logout-team')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mobile-back')).not.toBeInTheDocument();
   });
 
@@ -90,22 +91,6 @@ describe('MobileHeader', () => {
     expect(onBack).toHaveBeenCalled();
   });
 
-  it('calls onLogout when logout button is clicked', async () => {
-    const onLogout = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <MobileHeader
-        mobileView="calendar"
-        currentUser={mockUser}
-        selectedEvent={undefined}
-        onBack={vi.fn()}
-        onLogout={onLogout}
-      />
-    );
-    await user.click(screen.getByTestId('mobile-logout'));
-    expect(onLogout).toHaveBeenCalled();
-  });
-
   it('hides photo when user has no photoUrl', () => {
     render(
       <MobileHeader
@@ -132,23 +117,6 @@ describe('MobileHeader', () => {
       />
     );
     expect(screen.getByText('Tým: nahravame-si')).toBeInTheDocument();
-  });
-
-  it('calls onLogoutTeam when team switch button is clicked', async () => {
-    const onLogoutTeam = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <MobileHeader
-        mobileView="calendar"
-        currentUser={mockUser}
-        selectedEvent={undefined}
-        onBack={vi.fn()}
-        onLogout={vi.fn()}
-        onLogoutTeam={onLogoutTeam}
-      />
-    );
-    await user.click(screen.getByTestId('mobile-logout-team'));
-    expect(onLogoutTeam).toHaveBeenCalled();
   });
 
   it('calls onOpenMenu when user avatar is clicked on calendar view', async () => {
@@ -187,14 +155,6 @@ describe('MobileHeader', () => {
     const refreshBtn = screen.getByTestId('mobile-refresh');
     expect(refreshBtn.className).toContain('w-11');
     expect(refreshBtn.className).toContain('h-11');
-
-    const logoutBtn = screen.getByTestId('mobile-logout');
-    expect(logoutBtn.className).toContain('w-11');
-    expect(logoutBtn.className).toContain('h-11');
-
-    const logoutTeamBtn = screen.getByTestId('mobile-logout-team');
-    expect(logoutTeamBtn.className).toContain('w-11');
-    expect(logoutTeamBtn.className).toContain('h-11');
 
     const userMenuBtn = screen.getByTestId('mobile-user-menu');
     expect(userMenuBtn.className).toContain('min-w-[44px]');

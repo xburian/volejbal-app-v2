@@ -646,11 +646,11 @@ const versions: { version: string; date: string; title: string; changes: ChangeE
 export const ReleaseNotesPage: React.FC<ReleaseNotesPageProps> = ({ onClose }) => {
   return (
     <div className="relative max-w-3xl mx-auto w-full">
-      {/* Header */}
-      <div className="flex items-center gap-3 mb-6">
+      {/* Header (desktop only; MobileHeader shows title + back on mobile) */}
+      <div className="hidden md:flex items-center gap-3 mb-6">
         <button
           onClick={onClose}
-          className="hidden md:flex p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-lg transition-all"
+          className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-lg transition-all"
           title="Zavřít"
         >
           <ArrowLeft size={20} />
