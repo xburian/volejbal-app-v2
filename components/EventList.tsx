@@ -142,6 +142,7 @@ export const EventList: React.FC<EventListProps> = ({
               onSelect={onSelectEvent}
               onDelete={onDeleteEvent}
               showChevron={showChevron}
+              sportConfigs={sportConfigs}
             />
           ))
         )}
