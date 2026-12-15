@@ -362,6 +362,46 @@ export const updateAttendance = async (eventId: string, userId: string, status: 
   invalidateEventsCache();
 };
 
+export const markAllParticipantsPaid = async (eventId: string, userIds: string[]): Promise<void> => {
+  if (userIds.length === 0) return;
+
+  if (!useApi()) {
+    const targetIds = new Set(userIds);
+    const all = getLS<AttendanceRecord>(LS_ATTENDANCE);
+    const now = Date.now();
+    const updatedIds = new Set<string>();
+
+    const next = all.map(a => {
+      if (a.eventId === eventId && targetIds.has(a.userId)) {
+        updatedIds.add(a.userId);
+        return { ...a, hasPaid: true, timestamp: now };
+      }
+      return a;
+    });
+
+    for (const uid of targetIds) {
+      if (!updatedIds.has(uid)) {
+        next.push({
+          eventId,
+          userId: uid,
+          status: 'joined',
+          hasPaid: true,
+          timestamp: now,
+        });
+      }
+    }
+
+    setLS(LS_ATTENDANCE, next);
+    return;
+  }
+
+  await apiFetch<void>('/attendance', {
+    method: 'PUT',
+    body: JSON.stringify({ eventId, userIds, hasPaid: true }),
+  });
+  invalidateEventsCache();
+};
+
 // --- Events ---
 
 export const getEvents = async (): Promise<SportEvent[]> => {
