@@ -395,6 +395,34 @@ describe('Storage Service (localStorage)', () => {
       const orphaned = allAttendance.filter((a: any) => a.eventId === 'evt-to-delete');
       expect(orphaned).toHaveLength(0);
     });
+
+    it('marks multiple participants as paid in localStorage via markAllParticipantsPaid', async () => {
+      const u1 = await storage.createUser('Player 1');
+      const u2 = await storage.createUser('Player 2');
+      const u3 = await storage.createUser('Player 3');
+      await storage.createEvent({
+        id: 'evt-bulk-pay',
+        title: 'Bulk Pay Game',
+        date: '2024-01-03',
+        time: '18:00',
+        location: 'Hall',
+        totalCost: 300,
+        accountNumber: '',
+        participants: [],
+      });
+
+      await storage.updateAttendance('evt-bulk-pay', u1.id, 'joined', false);
+      await storage.updateAttendance('evt-bulk-pay', u2.id, 'joined', false);
+      await storage.updateAttendance('evt-bulk-pay', u3.id, 'declined', false);
+
+      await storage.markAllParticipantsPaid('evt-bulk-pay', [u1.id, u2.id]);
+
+      const events = await storage.getEvents();
+      const evt = events.find(e => e.id === 'evt-bulk-pay')!;
+      expect(evt.participants.find(p => p.userId === u1.id)?.hasPaid).toBe(true);
+      expect(evt.participants.find(p => p.userId === u2.id)?.hasPaid).toBe(true);
+      expect(evt.participants.find(p => p.userId === u3.id)?.hasPaid).toBe(false);
+    });
   });
 
   // ---- Sport Configs ----

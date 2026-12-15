@@ -8,6 +8,7 @@ import * as storage from '../services/storage';
 // Mock storage module
 vi.mock('../services/storage', () => ({
   updateAttendance: vi.fn(),
+  markAllParticipantsPaid: vi.fn(),
   getEvents: vi.fn(),
   updateUser: vi.fn(),
   uploadUserPhoto: vi.fn(),
@@ -1892,6 +1893,116 @@ describe('EventDetail Component', () => {
       expect(screen.getByText(/Účastníci \(1\/4\)/)).toBeInTheDocument();
       expect(screen.getByTestId('min-players-warning-banner')).toHaveTextContent('přihlášeno 1 z min. 2');
       expect(screen.getByTestId('min-players-warning-banner')).toHaveTextContent('chybí ještě 1 hráč.');
+    });
+  });
+
+  describe('Bulk Mark All Paid Feature', () => {
+    it('marks all unpaid joined participants as paid when clicked', async () => {
+      vi.mocked(storage.markAllParticipantsPaid).mockResolvedValue();
+      const user = userEvent.setup();
+      const eventWithUnpaid: SportEvent = {
+        ...mockEvent,
+        participants: [
+          { userId: 'user1', name: 'Test User', status: 'joined', hasPaid: false },
+          { userId: 'user2', name: 'Jan Novák', status: 'joined', hasPaid: true },
+          { userId: 'user4', name: 'Eva Malá', status: 'joined', hasPaid: false },
+          { userId: 'user3', name: 'Petr Svoboda', status: 'declined', hasPaid: false },
+          { userId: 'user5', name: 'Lukáš Čekal', status: 'waitlist', hasPaid: false },
+        ],
+      };
+
+      render(
+        <EventDetail
+          event={eventWithUnpaid}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      expect(screen.getByText('1/3')).toBeInTheDocument();
+      const btn = screen.getByTestId('mark-all-paid-btn');
+      expect(btn).toHaveTextContent('Označit vše zaplaceno');
+
+      await user.click(btn);
+
+      expect(storage.markAllParticipantsPaid).toHaveBeenCalledWith('event1', ['user1', 'user4']);
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          participants: expect.arrayContaining([
+            expect.objectContaining({ userId: 'user1', hasPaid: true }),
+            expect.objectContaining({ userId: 'user2', hasPaid: true }),
+            expect.objectContaining({ userId: 'user4', hasPaid: true }),
+            expect.objectContaining({ userId: 'user3', hasPaid: false }),
+            expect.objectContaining({ userId: 'user5', hasPaid: false }),
+          ]),
+        })
+      );
+    });
+
+    it('shows "Všichni zaplatili" badge when all joined participants have paid', () => {
+      const allPaidEvent: SportEvent = {
+        ...mockEvent,
+        participants: [
+          { userId: 'user1', name: 'Test User', status: 'joined', hasPaid: true },
+          { userId: 'user2', name: 'Jan Novák', status: 'joined', hasPaid: true },
+          { userId: 'user3', name: 'Petr Svoboda', status: 'declined', hasPaid: false },
+        ],
+      };
+
+      render(
+        <EventDetail
+          event={allPaidEvent}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      expect(screen.queryByTestId('mark-all-paid-btn')).not.toBeInTheDocument();
+      expect(screen.getByTestId('all-paid-badge')).toHaveTextContent('Všichni zaplatili');
+      expect(screen.getByText('2/2')).toBeInTheDocument();
+    });
+
+    it('rolls back optimistic update if markAllParticipantsPaid fails', async () => {
+      vi.mocked(storage.markAllParticipantsPaid).mockRejectedValue(new Error('Network error'));
+      const user = userEvent.setup();
+      const eventWithUnpaid: SportEvent = {
+        ...mockEvent,
+        participants: [
+          { userId: 'user1', name: 'Test User', status: 'joined', hasPaid: false },
+          { userId: 'user2', name: 'Jan Novák', status: 'joined', hasPaid: false },
+        ],
+      };
+
+      render(
+        <EventDetail
+          event={eventWithUnpaid}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      await user.click(screen.getByTestId('mark-all-paid-btn'));
+
+      await waitFor(() => {
+        expect(mockOnUpdate).toHaveBeenCalledTimes(2);
+      });
+      expect(mockOnUpdate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          participants: eventWithUnpaid.participants,
+        })
+      );
     });
   });
 });

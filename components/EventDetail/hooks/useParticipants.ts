@@ -12,6 +12,7 @@ interface UseParticipantsProps {
 
 export function useParticipants({ event, currentUser, sportConfig, onUpdate }: UseParticipantsProps) {
   const [isLoading, setIsLoading] = useState(false);
+  const [isMarkingAllPaid, setIsMarkingAllPaid] = useState(false);
   const [savingUsers, setSavingUsers] = useState<Set<string>>(new Set());
   const [capacityError, setCapacityError] = useState<string | null>(null);
 
@@ -119,8 +120,42 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
     }
   };
 
+  const handleMarkAllPaid = async () => {
+    const unpaidJoined = event.participants.filter(p => p.status === 'joined' && !p.hasPaid);
+    if (unpaidJoined.length === 0) return;
+
+    const unpaidIds = unpaidJoined.map(p => p.userId);
+    const unpaidSet = new Set(unpaidIds);
+    const prevParticipants = event.participants;
+    const optimisticParticipants = prevParticipants.map(p =>
+      p.status === 'joined' && unpaidSet.has(p.userId) ? { ...p, hasPaid: true } : p
+    );
+
+    onUpdate({ ...event, participants: optimisticParticipants });
+    setIsMarkingAllPaid(true);
+    setSavingUsers(prev => {
+      const next = new Set(prev);
+      unpaidIds.forEach(id => next.add(id));
+      return next;
+    });
+
+    try {
+      await storage.markAllParticipantsPaid(event.id, unpaidIds);
+    } catch {
+      onUpdate({ ...event, participants: prevParticipants });
+    } finally {
+      setIsMarkingAllPaid(false);
+      setSavingUsers(prev => {
+        const next = new Set(prev);
+        unpaidIds.forEach(id => next.delete(id));
+        return next;
+      });
+    }
+  };
+
   return {
     isLoading,
+    isMarkingAllPaid,
     savingUsers,
     capacityError,
     currentUserParticipant,
@@ -128,6 +163,7 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
     refreshEventData,
     handleStatusChange,
     handlePaymentToggle,
+    handleMarkAllPaid,
   };
 }
 

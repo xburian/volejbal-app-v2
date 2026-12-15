@@ -1,6 +1,6 @@
 import React from 'react';
 import { Participant, User, SportConfig } from '@/types.ts';
-import { Hand, AlertTriangle, Loader2, X } from 'lucide-react';
+import { Hand, AlertTriangle, Loader2, X, CheckCheck } from 'lucide-react';
 import type { ParticipantsState } from './hooks/useParticipants';
 import type { PhotoUploadState } from './hooks/usePhotoUpload';
 
@@ -28,7 +28,12 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
   participants,
   photoUpload,
   onSelectUser,
-}) => (
+}) => {
+  const joinedParticipants = sortedParticipants.filter(p => p.status === 'joined');
+  const paidCount = joinedParticipants.filter(p => p.hasPaid).length;
+  const unpaidCount = joinedParticipants.length - paidCount;
+
+  return (
   <div>
     <h3 className="text-lg font-semibold text-slate-700 mb-4 flex items-center justify-between">
       <span className="flex items-center gap-2">
@@ -41,6 +46,38 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
         {costPerPerson} Kč / os.
       </span>
     </h3>
+
+    {countJoined > 0 && (
+      <div className="mb-3 flex items-center justify-between gap-2 px-3 py-2 bg-slate-50 border border-slate-200/80 rounded-lg">
+        <span className="text-xs font-medium text-slate-600">
+          Platby: <strong className="text-slate-800">{paidCount}/{countJoined}</strong>
+        </span>
+        {unpaidCount > 0 ? (
+          <button
+            type="button"
+            onClick={participants.handleMarkAllPaid}
+            disabled={participants.isMarkingAllPaid}
+            data-testid="mark-all-paid-btn"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {participants.isMarkingAllPaid ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <CheckCheck size={14} />
+            )}
+            Označit vše zaplaceno
+          </button>
+        ) : (
+          <span
+            data-testid="all-paid-badge"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200"
+          >
+            <CheckCheck size={14} />
+            Všichni zaplatili
+          </span>
+        )}
+      </div>
+    )}
 
     {photoUpload.photoError && (
       <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-600 text-sm flex items-center gap-2">
@@ -211,5 +248,6 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
       )}
     </div>
   </div>
-);
+  );
+};
 

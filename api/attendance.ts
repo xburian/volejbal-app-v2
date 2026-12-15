@@ -23,7 +23,59 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return res.status(401).json({ error: 'Neautorizováno. Přihlaste se prosím k týmu.' });
     }
 
-    const { eventId, userId, status, hasPaid } = req.body;
+    const { eventId, userId, userIds, status, hasPaid } = req.body;
+
+    // Bulk payment update mode
+    if (Array.isArray(userIds)) {
+      if (!eventId || userIds.length === 0 || typeof hasPaid !== 'boolean') {
+        return res.status(400).json({ error: 'eventId, non-empty userIds array, and boolean hasPaid are required' });
+      }
+
+      const targetUserIds = new Set<string>(userIds);
+      const rawEvent = await redis.get(`event:${eventId}`);
+      const event = rawEvent ? (typeof rawEvent === 'string' ? JSON.parse(rawEvent) : rawEvent) : null;
+
+      const attendanceKeys = (await redis.smembers(`attendance:event:${eventId}`)) || [];
+      const isCompacted = Boolean(event?.isCompacted || (event?.participants?.length > 0 && attendanceKeys.length === 0));
+
+      if (isCompacted && event) {
+        event.participants = (event.participants || []).map((p: any) =>
+          targetUserIds.has(p.userId) ? { ...p, hasPaid } : p
+        );
+        await redis.set(`event:${eventId}`, JSON.stringify(event));
+        await redis.del(`team:${authTeam.teamId}:stats`);
+
+        return res.status(200).json({ success: true, compacted: true, updatedCount: targetUserIds.size });
+      }
+
+      const now = Date.now();
+      for (const uid of targetUserIds) {
+        const compositeKey = `${eventId}_${uid}`;
+        const existing: any = await redis.get(`attendance:${compositeKey}`);
+        const parsed = existing ? (typeof existing === 'string' ? JSON.parse(existing) : existing) : {};
+        const effectiveStatus = parsed.status || 'joined';
+        const firstJoinedAt = effectiveStatus === 'joined'
+          ? (parsed.firstJoinedAt || (parsed.status === 'joined' && parsed.timestamp ? parsed.timestamp : now))
+          : parsed.firstJoinedAt;
+
+        const record = {
+          ...parsed,
+          eventId,
+          userId: uid,
+          status: effectiveStatus,
+          hasPaid,
+          timestamp: now,
+          firstJoinedAt,
+        };
+
+        await redis.set(`attendance:${compositeKey}`, JSON.stringify(record));
+        await redis.sadd(`attendance:event:${eventId}`, compositeKey);
+        await redis.sadd(`attendance:user:${uid}`, compositeKey);
+      }
+
+      await redis.del(`team:${authTeam.teamId}:stats`);
+      return res.status(200).json({ success: true, compacted: false, updatedCount: targetUserIds.size });
+    }
 
     if (!eventId || !userId || !status) {
       return res.status(400).json({ error: 'eventId, userId, and status are required' });
