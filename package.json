@@ -24,7 +24,7 @@
     "test:mutate:tier2": "stryker run --mutate \"services/statsEngine.ts,services/gamificationEngine.ts\"",
     "test:mutate:tier3": "stryker run --mutate \"api/_utils/auth.ts,api/_utils/compactor.ts,api/attendance.ts,api/events.ts,api/auth.ts,api/users.ts,api/sport-configs.ts,api/stats.ts,api/cron/compact.ts\"",
     "test:mutate:tier4": "stryker run --mutate \"services/storage.ts,services/useStatistics.ts,hooks/useCompactedStatistics.ts,components/EventDetail/hooks/useParticipants.ts,components/EventDetail/hooks/useTeamManagement.ts,components/EventDetail/hooks/useScoreTracking.ts\"",
-    "test:mutate:pr": "stryker run --incremental --since=origin/main"
+    "test:mutate:pr": "node scripts/run-mutation-pr.mjs"
   },
   "dependencies": {
     "@upstash/redis": "^1.41.1",

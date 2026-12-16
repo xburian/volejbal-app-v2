@@ -23,10 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout code (with history for --since)
+      - name: Checkout code (with history for PR diff)
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Fetch base branch ref
+        run: git fetch origin "${{ github.base_ref || 'main' }}"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
