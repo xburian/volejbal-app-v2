@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { BankAccount, User, SportConfig, SportType, VALID_SPORT_TYPES, SPORT_EMOJI, maskAccountNumber, Team, normalizeSportConfig } from '../types';
+import { BankAccount, User, SportConfig, SportType, VALID_SPORT_TYPES, SPORT_EMOJI, maskAccountNumber, Team, normalizeSportConfig, VenuePreset } from '../types';
 import * as storage from '../services/storage';
 import { compressImageFile } from '../utils/imageCompression';
 import { 
@@ -59,6 +59,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [tempMinPlayers, setTempMinPlayers] = useState('0');
   const [tempMaxPlayers, setTempMaxPlayers] = useState('0');
   const [tempDefaultCost, setTempDefaultCost] = useState('0');
+  const [tempMultisportDiscount, setTempMultisportDiscount] = useState('0');
+  const [tempMultisportMode, setTempMultisportMode] = useState<'pool' | 'holder'>('pool');
+  const [tempVenuePresets, setTempVenuePresets] = useState<VenuePreset[]>([]);
+  const [newVenueName, setNewVenueName] = useState('');
+  const [newVenueCost, setNewVenueCost] = useState('');
 
   // Team password change
   const [isChangingTeamPassword, setIsChangingTeamPassword] = useState(false);
@@ -235,8 +240,19 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       return;
     }
     const defaultCostNum = Math.max(0, Number(tempDefaultCost) || 0);
+    const discountNum = Math.max(0, Number(tempMultisportDiscount) || 0);
     const updated = sportConfigs.map(c =>
-      c.type === type ? { ...c, minPlayers: minPlayersNum, maxPlayers: maxPlayersNum, defaultCost: defaultCostNum } : c
+      c.type === type
+        ? {
+            ...c,
+            minPlayers: minPlayersNum,
+            maxPlayers: maxPlayersNum,
+            defaultCost: defaultCostNum,
+            multisportDiscount: discountNum,
+            multisportMode: tempMultisportMode,
+            venuePresets: tempVenuePresets,
+          }
+        : c
     );
     setIsLoading(true);
     setError(null);
@@ -672,6 +688,103 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                             />
                           </div>
                         </div>
+
+                        {/* MultiSport discount settings */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-0.5">MultiSport sleva (Kč/karta)</label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              placeholder="0"
+                              value={tempMultisportDiscount}
+                              onChange={e => setTempMultisportDiscount(e.target.value.replace(/\D/g, ''))}
+                              className="w-full px-2 py-1 border border-blue-300 rounded text-sm focus:ring-1 focus:ring-blue-200 outline-none bg-white"
+                              data-testid={`sport-multisport-discount-input-${config.type}`}
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-0.5">Režim slevy MultiSport</label>
+                            <select
+                              value={tempMultisportMode}
+                              onChange={e => setTempMultisportMode(e.target.value === 'holder' ? 'holder' : 'pool')}
+                              className="w-full px-2 py-1 border border-blue-300 rounded text-sm focus:ring-1 focus:ring-blue-200 outline-none bg-white"
+                              data-testid={`sport-multisport-mode-select-${config.type}`}
+                            >
+                              <option value="pool">Rozpočítat všem (pool)</option>
+                              <option value="holder">Jen pro držitele karty</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {/* Venue presets */}
+                        <div className="pt-1 space-y-1.5">
+                          <label className="block text-xs text-slate-500">Oblíbená místa / haly</label>
+                          {tempVenuePresets.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {tempVenuePresets.map((vp, idx) => (
+                                <span
+                                  key={`${vp.name}-${idx}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-xs text-slate-700"
+                                >
+                                  <span>
+                                    {vp.name}
+                                    {vp.defaultCost !== undefined ? ` (${vp.defaultCost} Kč)` : ''}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setTempVenuePresets(prev => prev.filter((_, i) => i !== idx))}
+                                    className="text-slate-400 hover:text-red-500"
+                                    title="Odebrat místo"
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={newVenueName}
+                              onChange={e => setNewVenueName(e.target.value)}
+                              placeholder="Název haly / kurtu"
+                              className="flex-1 px-2 py-1 border border-slate-300 rounded text-xs bg-white outline-none"
+                              data-testid={`sport-venue-name-input-${config.type}`}
+                            />
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={newVenueCost}
+                              onChange={e => setNewVenueCost(e.target.value.replace(/\D/g, ''))}
+                              placeholder="Cena Kč"
+                              className="w-20 px-2 py-1 border border-slate-300 rounded text-xs bg-white outline-none"
+                              data-testid={`sport-venue-cost-input-${config.type}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const trimmed = newVenueName.trim();
+                                if (!trimmed) return;
+                                setTempVenuePresets(prev => [
+                                  ...prev,
+                                  {
+                                    name: trimmed,
+                                    ...(newVenueCost ? { defaultCost: Number(newVenueCost) } : {}),
+                                  },
+                                ]);
+                                setNewVenueName('');
+                                setNewVenueCost('');
+                              }}
+                              data-testid={`sport-venue-add-btn-${config.type}`}
+                              className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-xs font-semibold cursor-pointer"
+                            >
+                              + Místo
+                            </button>
+                          </div>
+                        </div>
+
                         <div className="flex gap-2">
                           <button
                             onClick={() => handleSaveSportConfig(config.type)}
@@ -696,6 +809,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           <p className="text-xs text-slate-500">
                             Min: {config.minPlayers} • Max: {config.maxPlayers} hráčů • {config.defaultCost} Kč
                             {config.teamSize && ` • Tým: ${config.teamSize}`}
+                            {(config.multisportDiscount ?? 0) > 0 && ` • MS -${config.multisportDiscount} Kč`}
                           </p>
                         </div>
                         <button
@@ -704,6 +818,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                             setTempMinPlayers(String(config.minPlayers));
                             setTempMaxPlayers(String(config.maxPlayers));
                             setTempDefaultCost(String(config.defaultCost));
+                            setTempMultisportDiscount(String(config.multisportDiscount ?? 0));
+                            setTempMultisportMode(config.multisportMode === 'holder' ? 'holder' : 'pool');
+                            setTempVenuePresets(config.venuePresets ?? []);
+                            setNewVenueName('');
+                            setNewVenueCost('');
                           }}
                           className="text-slate-400 hover:text-blue-600 p-1 rounded transition-colors"
                           data-testid={`sport-edit-btn-${config.type}`}

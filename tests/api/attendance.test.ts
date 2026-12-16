@@ -164,4 +164,53 @@ describe('API /api/attendance', () => {
     ]);
     expect(await mockRedisInstance.get(`team:${TEAM_ID}:stats`)).toBeNull();
   });
+
+  it('marks multiple events paid for a single user across live and compacted events and invalidates stats once', async () => {
+    await mockRedisInstance.set('event:e1', JSON.stringify({ id: 'e1', title: 'Live Game' }));
+    await mockRedisInstance.set(
+      'attendance:e1_u1',
+      JSON.stringify({ eventId: 'e1', userId: 'u1', status: 'joined', hasPaid: false, firstJoinedAt: 1000 })
+    );
+    await mockRedisInstance.sadd('attendance:event:e1', 'e1_u1');
+
+    await mockRedisInstance.set(
+      'event:e2',
+      JSON.stringify({
+        id: 'e2',
+        title: 'Compacted Game',
+        isCompacted: true,
+        participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false }],
+      })
+    );
+    await mockRedisInstance.set(`team:${TEAM_ID}:stats`, JSON.stringify({ cached: true }));
+
+    const res = createMockRes();
+    await handler(createMockReq('PUT', { userId: 'u1', eventIds: ['e1', 'e2'], hasPaid: true }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.data).toEqual({ success: true, updatedCount: 2 });
+
+    const r1 = JSON.parse(await mockRedisInstance.get('attendance:e1_u1'));
+    expect(r1.hasPaid).toBe(true);
+    const e2 = JSON.parse(await mockRedisInstance.get('event:e2'));
+    expect(e2.participants[0].hasPaid).toBe(true);
+    expect(await mockRedisInstance.get(`team:${TEAM_ID}:stats`)).toBeNull();
+  });
+
+  it('persists waitlistedAt and promotedAt on live attendance records', async () => {
+    await mockRedisInstance.set('event:e-wl', JSON.stringify({ id: 'e-wl', title: 'WL Game' }));
+
+    const res1 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-wl', userId: 'u1', status: 'waitlist', waitlistedAt: 5000 }), res1);
+    expect(res1.statusCode).toBe(200);
+    const rWait = JSON.parse(await mockRedisInstance.get('attendance:e-wl_u1'));
+    expect(rWait.waitlistedAt).toBe(5000);
+
+    const res2 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-wl', userId: 'u1', status: 'joined', promotedAt: 9000 }), res2);
+    expect(res2.statusCode).toBe(200);
+    const rJoined = JSON.parse(await mockRedisInstance.get('attendance:e-wl_u1'));
+    expect(rJoined.promotedAt).toBe(9000);
+    expect(rJoined.waitlistedAt).toBeUndefined();
+  });
 });

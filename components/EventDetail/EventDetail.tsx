@@ -1,6 +1,9 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { SportEvent, User, BankAccount, SportConfig, SPORT_EMOJI, resolveSportConfig } from '@/types.ts';
 import { convertToCZIBAN } from '@/utils/iban.ts';
+import { buildSpaydString } from '@/utils/debt.ts';
+import { calculateEventPricing, getJoinedHeadcount, getParticipantShare } from '@/utils/pricing.ts';
+import { guestsToParticipants } from '@/utils/attendance.ts';
 import { Loader2, ChevronDown, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import { cs } from 'date-fns/locale';
@@ -16,6 +19,7 @@ import { WaitlistSection } from './WaitlistSection';
 import { TeamSection } from './TeamSection';
 import { PaymentSection } from './PaymentSection';
 import { EventAwardsSection } from './EventAwardsSection';
+import { EventCommentsSection } from './EventCommentsSection';
 import { EventBottomActionDock } from './EventBottomActionDock';
 import { PublicPlayerModal } from '../PlayerDashboard/PublicPlayerModal';
 import { computePlayerGamification } from '@/services/gamificationEngine';
@@ -28,8 +32,10 @@ interface EventDetailProps {
   sportConfigs: SportConfig[];
   allEvents: SportEvent[];
   allUsers?: User[];
+  initialTab?: 'roster' | 'game' | 'payment';
   onUpdate: (updatedEvent: SportEvent) => void;
   onDelete: (id: string) => void;
+  onOpenUnpaidOverview?: () => void;
 }
 
 export const EventDetail: React.FC<EventDetailProps> = ({
@@ -39,10 +45,12 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   sportConfigs = [],
   allEvents = [],
   allUsers = [],
+  initialTab,
   onUpdate,
   onDelete,
+  onOpenUnpaidOverview,
 }) => {
-  // ── Cost, location & time editing state (small enough to stay inline) ──
+  // ── Cost, location & time editing state ──
   const [isEditingCost, setIsEditingCost] = useState(false);
   const [tempTotalCost, setTempTotalCost] = useState(String(event.totalCost));
   const [isEditingLocation, setIsEditingLocation] = useState(false);
@@ -69,18 +77,31 @@ export const EventDetail: React.FC<EventDetailProps> = ({
     [event.sportType, sportConfigs],
   );
 
-  // ── Derived participant data ──
-  const sortedParticipants = useMemo(
-    () => {
-      const safe = Array.isArray(event.participants) ? event.participants : [];
-      return [...safe].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', 'cs'));
-    },
-    [event.participants],
+  // Ensure currentUser is represented when computing MultiSport share
+  const effectiveUsers = useMemo(
+    () => (allUsers.some(u => u.id === currentUser.id) ? allUsers : [...allUsers, currentUser]),
+    [allUsers, currentUser],
   );
+
+  // ── Derived participant & pricing data ──
+  const sortedParticipants = useMemo(() => {
+    const safe = Array.isArray(event.participants) ? event.participants : [];
+    return [...safe].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', 'cs'));
+  }, [event.participants]);
+
   const joinedParticipants = sortedParticipants.filter(p => p.status === 'joined');
   const waitlistedParticipants = sortedParticipants.filter(p => p.status === 'waitlist');
-  const countJoined = joinedParticipants.length;
-  const costPerPerson = countJoined > 0 ? Math.ceil(event.totalCost / countJoined) : 0;
+  const countJoined = getJoinedHeadcount(event);
+
+  const pricing = useMemo(
+    () => calculateEventPricing(event, effectiveUsers, sportConfig),
+    [event, effectiveUsers, sportConfig],
+  );
+  const costPerPerson = useMemo(
+    () => getParticipantShare(event, currentUser.id, effectiveUsers, sportConfig),
+    [event, currentUser.id, effectiveUsers, sportConfig],
+  );
+
   const isAtCapacity = countJoined >= sportConfig.maxPlayers;
   const isPastEvent = new Date(event.date + 'T23:59:59') < new Date();
   const minPlayers = sportConfig.minPlayers;
@@ -98,23 +119,40 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   const effectiveAccountNumber = selectedBankAccount?.accountNumber || event.accountNumber || '';
   const selectedAccountOwner = selectedBankAccount?.ownerName || '';
   const iban = useMemo(() => convertToCZIBAN(effectiveAccountNumber), [effectiveAccountNumber]);
-  const qrString = iban
-    ? `SPD*1.0*ACC:${iban}*AM:${costPerPerson}.00*CC:CZK*MSG:${sportConfig.label} ${event.date}`
-    : null;
+  const qrString = useMemo(
+    () =>
+      iban
+        ? buildSpaydString(effectiveAccountNumber, costPerPerson, `${sportConfig.label} ${event.date}`)
+        : null,
+    [iban, effectiveAccountNumber, costPerPerson, sportConfig.label, event.date],
+  );
+
+  // ── Joined participants + joined guests for teams ──
+  const joinedForTeams = useMemo(
+    () => [...joinedParticipants, ...guestsToParticipants(event.guests)],
+    [joinedParticipants, event.guests],
+  );
 
   // ── Hooks ──
   const scoreTracking = useScoreTracking({ event, onUpdate });
 
   const teamManagement = useTeamManagement({
     event,
-    joinedParticipants,
+    joinedParticipants: joinedForTeams,
     sportConfig,
     allEvents,
+    allUsers: effectiveUsers,
     onUpdate,
     onScoreReset: scoreTracking.resetScores,
   });
 
-  const participants = useParticipants({ event, currentUser, sportConfig, onUpdate });
+  const participants = useParticipants({
+    event,
+    currentUser,
+    sportConfig,
+    allUsers: effectiveUsers,
+    onUpdate,
+  });
 
   const photoUpload = usePhotoUpload({
     currentUser,
@@ -160,6 +198,10 @@ export const EventDetail: React.FC<EventDetailProps> = ({
     setIsEditingTime(false);
   };
 
+  const handleUpdateDescription = (description: string) => {
+    onUpdate({ ...event, description: description || undefined });
+  };
+
   const handleBankAccountChange = (value: string) => {
     const selected = bankAccounts.find(a => a.id === value);
     if (selected) {
@@ -183,11 +225,11 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   const multisportUsers = useMemo(() => {
     return joinedParticipants
       .filter(p => {
-        const user = allUsers.find(u => u.id === p.userId);
+        const user = effectiveUsers.find(u => u.id === p.userId);
         return user?.hasMultisportCard === true;
       })
       .map(p => ({ name: p.name }));
-  }, [joinedParticipants, allUsers]);
+  }, [joinedParticipants, effectiveUsers]);
 
   // ── Formatted event date for collapsible mobile banner ──
   const formattedDate = useMemo(() => {
@@ -201,12 +243,18 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   }, [event.date]);
 
   // ── Mobile Tab & Swipe Navigation State ──
-  const [activeTab, setActiveTab] = useState<'roster' | 'game' | 'payment'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'game' | 'payment'>(initialTab || 'roster');
   const [tabDirection, setTabDirection] = useState<'right' | 'left'>('right');
   const TABS: Array<'roster' | 'game' | 'payment'> = ['roster', 'game', 'payment'];
   const touchStartX = useRef<number>(0);
   const touchStartY = useRef<number>(0);
   const touchStartTime = useRef<number>(0);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, event.id]);
 
   const handleTabChange = (nextTab: 'roster' | 'game' | 'payment') => {
     if (nextTab === activeTab) return;
@@ -219,7 +267,6 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
-    // Don't trigger swipe if touch originated in horizontally scrollable regions or form inputs
     if (target?.closest('.overflow-x-auto, input, select, textarea, [data-no-swipe]')) {
       touchStartX.current = 0;
       return;
@@ -240,14 +287,11 @@ export const EventDetail: React.FC<EventDetailProps> = ({
 
     touchStartX.current = 0;
 
-    // Must be predominantly horizontal gesture: min 45px, dx > 1.5 * dy, within 600ms
     if (Math.abs(deltaX) >= 45 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5 && elapsed < 600) {
       const currentIndex = TABS.indexOf(activeTab);
       if (deltaX < 0 && currentIndex < TABS.length - 1) {
-        // Swipe left -> advance to next tab (moves right)
         handleTabChange(TABS[currentIndex + 1]);
       } else if (deltaX > 0 && currentIndex > 0) {
-        // Swipe right -> retreat to previous tab (moves left)
         handleTabChange(TABS[currentIndex - 1]);
       }
     }
@@ -259,9 +303,14 @@ export const EventDetail: React.FC<EventDetailProps> = ({
 
   // ── Action Dock Handlers ──
   const isWaitlisted = waitlistedParticipants.some(p => p.userId === currentUser.id);
+  const isMaybe = participants.currentUserParticipant?.status === 'maybe';
 
   const handleJoinOrWaitlist = () => {
     participants.handleStatusChange(currentUser.id, 'joined');
+  };
+
+  const handleMaybe = () => {
+    participants.handleStatusChange(currentUser.id, 'maybe');
   };
 
   const handleDecline = () => {
@@ -279,10 +328,18 @@ export const EventDetail: React.FC<EventDetailProps> = ({
     }
   };
 
+  // ── Safe profile inspection (ignore guest IDs) ──
+  const handleInspectUser = (userId: string) => {
+    if (userId.startsWith('guest_') || event.guests?.some(g => g.id === userId)) {
+      return;
+    }
+    setInspectingUserId(userId);
+  };
+
   // ── Inspected player for Public Profile Modal ──
   const inspectingUser = useMemo(() => {
     if (!inspectingUserId) return null;
-    const found = allUsers.find(u => u.id === inspectingUserId);
+    const found = effectiveUsers.find(u => u.id === inspectingUserId);
     if (found) return found;
     const part = event.participants?.find(p => p.userId === inspectingUserId);
     if (part) {
@@ -293,13 +350,13 @@ export const EventDetail: React.FC<EventDetailProps> = ({
       } as User;
     }
     return null;
-  }, [inspectingUserId, allUsers, event.participants]);
+  }, [inspectingUserId, effectiveUsers, event.participants]);
 
   const inspectingGamification = useMemo(() => {
     if (!inspectingUser) return null;
-    const allTeamUserIds = allUsers.map(u => u.id);
+    const allTeamUserIds = effectiveUsers.map(u => u.id);
     return computePlayerGamification(allEvents, inspectingUser.id, inspectingUser, allTeamUserIds);
-  }, [inspectingUser, allEvents, allUsers]);
+  }, [inspectingUser, allEvents, effectiveUsers]);
 
   const tabAnimationClass = tabDirection === 'right' ? 'animate-tab-slide-in-right' : 'animate-tab-slide-in-left';
 
@@ -407,6 +464,7 @@ export const EventDetail: React.FC<EventDetailProps> = ({
             onStartEditLocation={() => setIsEditingLocation(true)}
             onSaveLocation={handleSaveLocation}
             onCancelLocationEdit={handleCancelLocationEdit}
+            onUpdateDescription={handleUpdateDescription}
             onDelete={onDelete}
           />
         </ErrorBoundary>
@@ -442,7 +500,7 @@ export const EventDetail: React.FC<EventDetailProps> = ({
         )}
 
         <div className="grid lg:grid-cols-2 gap-6 lg:gap-8">
-          {/* Left Column: Participants & Teams */}
+          {/* Left Column: Participants, Waitlist, Comments & Teams */}
           <div className="flex flex-col gap-6">
             <div
               data-testid="tab-content-roster"
@@ -463,7 +521,10 @@ export const EventDetail: React.FC<EventDetailProps> = ({
                   isPastEvent={isPastEvent}
                   participants={participants}
                   photoUpload={photoUpload}
-                  onSelectUser={setInspectingUserId}
+                  onSelectUser={handleInspectUser}
+                  allUsers={effectiveUsers}
+                  event={event}
+                  accountNumber={effectiveAccountNumber}
                 />
               </ErrorBoundary>
 
@@ -471,6 +532,14 @@ export const EventDetail: React.FC<EventDetailProps> = ({
                 <WaitlistSection
                   waitlistedParticipants={waitlistedParticipants}
                   currentUser={currentUser}
+                />
+              </ErrorBoundary>
+
+              <ErrorBoundary fallbackMessage="Chyba v poznámkách události">
+                <EventCommentsSection
+                  event={event}
+                  currentUser={currentUser}
+                  onUpdate={onUpdate}
                 />
               </ErrorBoundary>
             </div>
@@ -488,14 +557,15 @@ export const EventDetail: React.FC<EventDetailProps> = ({
                   event={event}
                   teamManagement={teamManagement}
                   scoreTracking={scoreTracking}
-                  onSelectUser={setInspectingUserId}
+                  onSelectUser={handleInspectUser}
                 />
               </ErrorBoundary>
 
               <ErrorBoundary fallbackMessage="Chyba v ocenění zápasu">
                 <EventAwardsSection
                   event={event}
-                  allUsers={allUsers}
+                  allUsers={effectiveUsers}
+                  currentUser={currentUser}
                   onUpdate={onUpdate}
                 />
               </ErrorBoundary>
@@ -525,6 +595,9 @@ export const EventDetail: React.FC<EventDetailProps> = ({
                 onCopyToClipboard={handleCopyToClipboard}
                 onBankAccountChange={handleBankAccountChange}
                 multisportUsers={multisportUsers}
+                pricing={pricing}
+                currentUserHasMultisport={currentUser.hasMultisportCard ?? false}
+                onOpenUnpaidOverview={onOpenUnpaidOverview}
               />
             </ErrorBoundary>
           </div>
@@ -535,13 +608,16 @@ export const EventDetail: React.FC<EventDetailProps> = ({
       <EventBottomActionDock
         isCurrentUserJoined={participants.isCurrentUserJoined}
         isWaitlisted={isWaitlisted}
+        isMaybe={isMaybe}
         isAtCapacity={isAtCapacity}
+        isPastEvent={isPastEvent}
         countJoined={countJoined}
         maxPlayers={sportConfig.maxPlayers}
         costPerPerson={costPerPerson}
         hasPaid={participants.currentUserParticipant?.hasPaid ?? false}
         isSaving={participants.savingUsers.has(currentUser.id)}
         onJoinOrWaitlist={handleJoinOrWaitlist}
+        onMaybe={handleMaybe}
         onDecline={handleDecline}
         onGoToPayment={handleGoToPayment}
       />
@@ -557,4 +633,3 @@ export const EventDetail: React.FC<EventDetailProps> = ({
     </div>
   );
 };
-

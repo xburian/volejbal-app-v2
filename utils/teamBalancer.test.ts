@@ -11,6 +11,7 @@ import {
   DEFAULT_MIN_GAMES_THRESHOLD,
   ALL_STRATEGIES,
   PlayerRating,
+  computeTeamBalancePercent,
 } from './teamBalancer';
 import { SportEvent, Participant, TeamMember } from '../types';
 
@@ -767,6 +768,63 @@ describe('balanceTeams with forced strategy', () => {
     const result = balanceTeams(players, [], { teamSize: null, strategy: 'random-partition' });
     expect(result).not.toBeNull();
     expect(result![0].length + result![1].length).toBe(6);
+  });
+});
+
+describe('position-aware setter splitting and guest neutral rating', () => {
+  it('assigns neutral average rating to guest_ players', () => {
+    const players = [
+      makeParticipant('p1'),
+      makeParticipant('p2'),
+      makeParticipant('guest_123'),
+    ];
+    const events = [
+      makeEventWithHistory('e1', [
+        { teams: [[tm('p1')], [tm('p2')]], winningTeam: 0 },
+        { teams: [[tm('p1')], [tm('p2')]], winningTeam: 0 },
+        { teams: [[tm('p1')], [tm('p2')]], winningTeam: 0 },
+      ]),
+    ];
+    const ratings = computePlayerRatings(events, players);
+    const guestRating = ratings.find(r => r.userId === 'guest_123')!;
+    expect(guestRating.hasEnoughData).toBe(false);
+    expect(guestRating.gamesPlayed).toBe(0);
+    expect(guestRating.effectiveRating).toBeCloseTo(0.5);
+  });
+
+  it('splits setters across teams when >= 2 setters play', () => {
+    const players = [
+      makeParticipant('s1'),
+      makeParticipant('s2'),
+      makeParticipant('p3'),
+      makeParticipant('p4'),
+      makeParticipant('p5'),
+      makeParticipant('p6'),
+    ];
+    const userPositions = {
+      s1: 'setter' as const,
+      s2: 'setter' as const,
+      p3: 'outside_hitter' as const,
+      p4: 'middle_blocker' as const,
+      p5: 'allrounder' as const,
+      p6: 'libero' as const,
+    };
+
+    for (let i = 0; i < 10; i++) {
+      const result = balanceTeams(players, [], { teamSize: null, userPositions });
+      expect(result).not.toBeNull();
+      const [t0, t1] = result!;
+      const t0Setters = t0.filter(m => m.userId === 's1' || m.userId === 's2').length;
+      const t1Setters = t1.filter(m => m.userId === 's1' || m.userId === 's2').length;
+      expect(t0Setters).toBe(1);
+      expect(t1Setters).toBe(1);
+    }
+  });
+
+  it('computes team balance percentage in [0, 100]', () => {
+    const players = [makeParticipant('a'), makeParticipant('b')];
+    const pct = computeTeamBalancePercent([[tm('a')], [tm('b')]], [], players);
+    expect(pct).toBe(100);
   });
 });
 

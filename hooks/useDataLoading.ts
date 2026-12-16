@@ -99,8 +99,8 @@ export function useDataLoading({ currentUser }: UseDataLoadingProps) {
       setUnpaidDebts([]);
       return;
     }
-    setUnpaidDebts(calculateDebts(events, currentUser));
-  }, [currentUser, events]);
+    setUnpaidDebts(calculateDebts(events, currentUser, users, sportConfigs));
+  }, [currentUser, events, users, sportConfigs]);
 
   const createEvent = useCallback(async (newEvent: SportEvent) => {
     setIsLoading(true);

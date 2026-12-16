@@ -256,4 +256,32 @@ describe('PlayerDashboard Component', () => {
     expect(modal).toContainElement(positionHeader);
     expect(mottoInput.compareDocumentPosition(positionHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it('computes and displays real earned badges instead of hardcoded empty array', () => {
+    const badgeEvents: SportEvent[] = Array.from({ length: 4 }, (_, idx) => ({
+      id: `be-${idx}`,
+      title: `Hra ${idx}`,
+      date: `2025-05-0${idx + 1}`,
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 800,
+      accountNumber: '123/0100',
+      participants: [
+        { userId: 'u1', name: 'Lukáš Burian', status: 'joined', hasPaid: true },
+        { userId: 'u2', name: 'Petr Novák', status: 'joined', hasPaid: false },
+      ],
+      eventAwards: idx === 0 ? { mvpUserId: 'u1' } : undefined,
+    }));
+
+    render(
+      <PlayerDashboard
+        currentUser={mockUser}
+        events={badgeEvents}
+        onOpenSettings={vi.fn()}
+      />
+    );
+
+    // Earned badges count should be > 0 (e.g. ironman, quickPayer, teamPillar, mvpMonth)
+    expect(screen.queryByText('0 / 7')).not.toBeInTheDocument();
+  });
 });

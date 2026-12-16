@@ -255,4 +255,55 @@ describe('EventCard', () => {
       expect(screen.queryByTestId('min-players-badge')).not.toBeInTheDocument();
     });
   });
+
+  describe('Quick RSVP, user status badge, comments badge, and real avatars', () => {
+    it('shows user RSVP status badge and triggers quick RSVP without selecting card', async () => {
+      const user = userEvent.setup();
+      const onSelect = vi.fn();
+      const onQuickRsvp = vi.fn();
+      const upcomingEvent: SportEvent = {
+        ...mockEvent,
+        date: '2099-05-10',
+        comments: [{ id: 'c1', userId: 'u2', userName: 'Bob', text: 'Čau', createdAt: 100 }],
+      };
+
+      render(
+        <EventCard
+          event={upcomingEvent}
+          isSelected={false}
+          onSelect={onSelect}
+          onDelete={vi.fn()}
+          currentUser={{ id: 'u1', name: 'Alice' }}
+          onQuickRsvp={onQuickRsvp}
+        />
+      );
+
+      expect(screen.getByTestId('event-card-rsvp-badge-evt-1')).toHaveTextContent('✓ Jdu');
+      expect(screen.getByTestId('event-card-comments-evt-1')).toHaveTextContent('1');
+
+      const quickBtn = screen.getByTestId('quick-rsvp-btn-evt-1');
+      expect(quickBtn).toHaveTextContent('Odhlásit');
+      await user.click(quickBtn);
+
+      expect(onQuickRsvp).toHaveBeenCalledWith('evt-1', 'declined');
+      expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('renders real participant initials/photos instead of placeholder U', () => {
+      const photoEvent: SportEvent = {
+        ...mockEvent,
+        participants: [
+          { userId: 'u1', name: 'Alice', status: 'joined', hasPaid: true, photoUrl: 'https://example.com/a.jpg' },
+          { userId: 'u2', name: 'Bob', status: 'joined', hasPaid: false },
+        ],
+      };
+
+      render(
+        <EventCard event={photoEvent} isSelected={false} onSelect={vi.fn()} onDelete={vi.fn()} />
+      );
+
+      expect(screen.getByAltText('Alice')).toHaveAttribute('src', 'https://example.com/a.jpg');
+      expect(screen.getByTitle('Bob')).toHaveTextContent('B');
+    });
+  });
 });

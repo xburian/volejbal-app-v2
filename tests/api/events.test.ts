@@ -407,5 +407,103 @@ describe('API /api/events handler', () => {
       expect(await mockRedisInstance.get('team:team-1:stats')).toBeNull();
     });
   });
+
+  describe('Atomic Comments and Kudos Actions', () => {
+    it('adds comments (truncates to 280 chars, caps at 50) and deletes comments atomically', async () => {
+      const { req: createReq, res: createRes } = createReqRes({
+        method: 'POST',
+        body: { title: 'Chat Event', date: '2026-06-01', time: '18:00', location: 'Hala', totalCost: 800 },
+        token: team1Token,
+      });
+      await handler(createReq, createRes);
+      const eventId = createRes.getJson().id;
+
+      // Seed 50 existing comments
+      const existingRaw = JSON.parse(await mockRedisInstance.get(`event:${eventId}`));
+      existingRaw.comments = Array.from({ length: 50 }, (_, i) => ({
+        id: `old-${i}`,
+        userId: 'u1',
+        userName: 'Alice',
+        text: `Old ${i}`,
+        tag: 'message',
+        createdAt: 1000 + i,
+      }));
+      await mockRedisInstance.set(`event:${eventId}`, JSON.stringify(existingRaw));
+
+      const longText = 'A'.repeat(320);
+      const { req: addReq, res: addRes } = createReqRes({
+        method: 'PUT',
+        body: {
+          id: eventId,
+          action: 'add-comment',
+          comment: { id: 'new-1', userId: 'u2', userName: 'Bob', text: longText, tag: 'carpool' },
+        },
+        token: team1Token,
+      });
+      await handler(addReq, addRes);
+      expect(addRes.getStatus()).toBe(200);
+      const comments = addRes.getJson().comments;
+      expect(comments).toHaveLength(50);
+      expect(comments[0].id).toBe('old-1');
+      expect(comments[49].id).toBe('new-1');
+      expect(comments[49].text).toHaveLength(280);
+      expect(comments[49].tag).toBe('carpool');
+
+      // Delete comment
+      const { req: delReq, res: delRes } = createReqRes({
+        method: 'PUT',
+        body: { id: eventId, action: 'delete-comment', commentId: 'new-1' },
+        token: team1Token,
+      });
+      await handler(delReq, delRes);
+      expect(delRes.getStatus()).toBe(200);
+      expect(delRes.getJson().comments).toHaveLength(49);
+    });
+
+    it('adds kudos while guarding against self-kudos and duplicates from the same user', async () => {
+      const { req: createReq, res: createRes } = createReqRes({
+        method: 'POST',
+        body: { title: 'Kudos Event', date: '2026-06-01', time: '18:00', location: 'Hala', totalCost: 800 },
+        token: team1Token,
+      });
+      await handler(createReq, createRes);
+      const eventId = createRes.getJson().id;
+
+      await mockRedisInstance.set(
+        `attendance:${eventId}_u2`,
+        JSON.stringify({ eventId, userId: 'u2', status: 'joined', hasPaid: true })
+      );
+
+      // Self-kudos blocked
+      const { req: selfReq, res: selfRes } = createReqRes({
+        method: 'PUT',
+        body: { id: eventId, action: 'add-kudos', fromUserId: 'u1', toUserId: 'u1', tag: '🔥 Bojovník' },
+        token: team1Token,
+      });
+      await handler(selfReq, selfRes);
+      expect(selfRes.getStatus()).toBe(400);
+
+      // Valid kudos succeeds
+      const { req: okReq, res: okRes } = createReqRes({
+        method: 'PUT',
+        body: { id: eventId, action: 'add-kudos', fromUserId: 'u1', toUserId: 'u2', tag: '🎯 Nahrávky' },
+        token: team1Token,
+      });
+      await handler(okReq, okRes);
+      expect(okRes.getStatus()).toBe(200);
+
+      const att = JSON.parse(await mockRedisInstance.get(`attendance:${eventId}_u2`));
+      expect(att.kudosReceived).toEqual(['🎯 Nahrávky']);
+
+      // Duplicate from same user to same teammate on same event blocked
+      const { req: dupReq, res: dupRes } = createReqRes({
+        method: 'PUT',
+        body: { id: eventId, action: 'add-kudos', fromUserId: 'u1', toUserId: 'u2', tag: '🛡️ Obrana' },
+        token: team1Token,
+      });
+      await handler(dupReq, dupRes);
+      expect(dupRes.getStatus()).toBe(409);
+    });
+  });
 });
 

@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { SportEvent, SportConfig, SportType, SPORT_EMOJI, BankAccount, maskAccountNumber, resolveSportConfig } from '../types';
-import { X, Users, ChevronDown, Repeat } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { SportEvent, SportConfig, SportType, SPORT_EMOJI, BankAccount, maskAccountNumber, resolveSportConfig, VenuePreset } from '../types';
+import { X, Users, ChevronDown, Repeat, MapPin } from 'lucide-react';
 import { format } from 'date-fns';
 import { generateRecurringDates, RecurrenceConfig } from '../utils/recurrence';
 
@@ -11,9 +11,17 @@ interface CreateEventModalProps {
   onCreate: (event: SportEvent | SportEvent[]) => void;
   sportConfigs: SportConfig[];
   bankAccounts?: BankAccount[];
+  recentEvents?: SportEvent[];
 }
 
-export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate, onClose, onCreate, sportConfigs, bankAccounts = [] }) => {
+export const CreateEventModal: React.FC<CreateEventModalProps> = ({
+  selectedDate,
+  onClose,
+  onCreate,
+  sportConfigs,
+  bankAccounts = [],
+  recentEvents = [],
+}) => {
   const defaultConfig = resolveSportConfig(sportConfigs[0]?.type ?? 'volejbal', sportConfigs);
 
   const [selectedSport, setSelectedSport] = useState<SportType>(defaultConfig.type);
@@ -43,6 +51,37 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate
 
   const recurringDates = recurrence.enabled ? generateRecurringDates(formData.date, recurrence) : [];
 
+  // Combine configured venuePresets and auto-derived recent (location, totalCost) pairs for selected sport
+  const venueChips = useMemo(() => {
+    const chips: VenuePreset[] = [];
+    const seen = new Set<string>();
+
+    for (const preset of currentConfig.venuePresets || []) {
+      const key = `${preset.name.toLowerCase()}::${preset.defaultCost ?? ''}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        chips.push(preset);
+      }
+    }
+
+    const sortedRecent = [...recentEvents]
+      .filter(e => (e.sportType ?? 'volejbal') === selectedSport && e.location?.trim())
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    for (const ev of sortedRecent) {
+      const loc = ev.location.trim();
+      const cost = Number(ev.totalCost) || 0;
+      const key = `${loc.toLowerCase()}::${cost}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        chips.push({ name: loc, defaultCost: cost });
+      }
+      if (chips.length >= 4) break;
+    }
+
+    return chips;
+  }, [currentConfig.venuePresets, recentEvents, selectedSport]);
+
   const handleSportChange = (type: SportType) => {
     setSelectedSport(type);
     const config = sportConfigs.find(c => c.type === type);
@@ -59,6 +98,10 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const selectedAccount = bankAccounts.find(a => a.id === selectedBankAccountId);
+    const multisportSnapshot = {
+      multisportDiscount: Math.max(0, Number(currentConfig.multisportDiscount) || 0),
+      multisportMode: (currentConfig.multisportMode === 'holder' ? 'holder' : 'pool') as 'pool' | 'holder',
+    };
 
     if (recurrence.enabled) {
       const dates = generateRecurringDates(formData.date, recurrence);
@@ -73,6 +116,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate
           id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString() + Math.random().toString(36),
           totalCost: Number(formData.totalCost) || 0,
           sportType: selectedSport,
+          ...multisportSnapshot,
         };
       });
       onCreate(events);
@@ -85,6 +129,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate
         id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
         totalCost: Number(formData.totalCost) || 0,
         sportType: selectedSport,
+        ...multisportSnapshot,
       };
       onCreate(newEvent);
     }
@@ -287,6 +332,31 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({ selectedDate
               onChange={e => setFormData({...formData, location: e.target.value})}
               className="w-full px-3 py-2 bg-white text-slate-900 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-base md:text-sm"
             />
+            {venueChips.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2" data-testid="venue-preset-chips">
+                {venueChips.map((chip, idx) => (
+                  <button
+                    key={`${chip.name}-${idx}`}
+                    type="button"
+                    data-testid={`venue-preset-chip-${idx}`}
+                    onClick={() =>
+                      setFormData(prev => ({
+                        ...prev,
+                        location: chip.name,
+                        ...(chip.defaultCost !== undefined ? { totalCost: String(chip.defaultCost) } : {}),
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-300 transition-colors cursor-pointer"
+                  >
+                    <MapPin size={11} />
+                    <span>{chip.name}</span>
+                    {chip.defaultCost !== undefined && (
+                      <span className="text-slate-400">({chip.defaultCost} Kč)</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>

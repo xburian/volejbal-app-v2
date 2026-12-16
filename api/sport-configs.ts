@@ -29,7 +29,27 @@ function normalizeConfigs(configs: any[]) {
       const maxPlayers = Math.max(2, Number(c.maxPlayers) || def?.maxPlayers || 2);
       const rawMin = Number(c.minPlayers ?? def?.minPlayers ?? 2);
       const minPlayers = Math.min(maxPlayers, Math.max(1, Number.isFinite(rawMin) && rawMin > 0 ? rawMin : (def?.minPlayers ?? 2)));
-      return { ...c, maxPlayers, minPlayers };
+      const rawDiscount = Number(c.multisportDiscount);
+      const multisportDiscount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? rawDiscount : 0;
+      const multisportMode = c.multisportMode === 'holder' ? 'holder' : 'pool';
+      const venuePresets = Array.isArray(c.venuePresets)
+        ? c.venuePresets
+            .filter((v: any) => v && typeof v.name === 'string' && v.name.trim().length > 0)
+            .map((v: any) => ({
+              name: v.name.trim(),
+              ...(v.defaultCost !== undefined && Number.isFinite(Number(v.defaultCost))
+                ? { defaultCost: Math.max(0, Number(v.defaultCost)) }
+                : {}),
+            }))
+        : undefined;
+      return {
+        ...c,
+        maxPlayers,
+        minPlayers,
+        multisportDiscount,
+        multisportMode,
+        ...(venuePresets ? { venuePresets } : {}),
+      };
     });
 }
 

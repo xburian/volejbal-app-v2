@@ -15,6 +15,11 @@ export const maskAccountNumber = (accountNumber: string): string => {
   return '•••' + accountNumber.slice(-8);
 };
 
+export interface VenuePreset {
+  name: string;
+  defaultCost?: number;
+}
+
 export interface SportConfig {
   type: SportType;
   label: string;
@@ -24,6 +29,9 @@ export interface SportConfig {
   defaultLocation: string;
   /** null = split evenly into 2 teams, number = fixed team size (e.g. 2 for doubles) */
   teamSize: number | null;
+  multisportDiscount?: number;
+  multisportMode?: 'pool' | 'holder';
+  venuePresets?: VenuePreset[];
 }
 
 export const DEFAULT_SPORT_CONFIGS: SportConfig[] = [
@@ -45,7 +53,26 @@ export const normalizeSportConfig = (config: SportConfig): ResolvedSportConfig =
   const rawMin = config.minPlayers ?? fallbackMin;
   const parsedMin = Number(rawMin);
   const minPlayers = Math.min(maxPlayers, Math.max(1, Number.isFinite(parsedMin) && parsedMin > 0 ? parsedMin : fallbackMin));
-  return { ...config, maxPlayers, minPlayers };
+  const multisportDiscount = Math.max(0, Number(config.multisportDiscount) || 0);
+  const multisportMode = config.multisportMode === 'holder' ? 'holder' : 'pool';
+  const venuePresets = Array.isArray(config.venuePresets)
+    ? config.venuePresets
+        .filter(v => v && typeof v.name === 'string' && v.name.trim().length > 0)
+        .map(v => ({
+          name: v.name.trim(),
+          ...(v.defaultCost !== undefined && Number.isFinite(Number(v.defaultCost))
+            ? { defaultCost: Math.max(0, Number(v.defaultCost)) }
+            : {}),
+        }))
+    : undefined;
+  return {
+    ...config,
+    maxPlayers,
+    minPlayers,
+    ...(config.multisportDiscount !== undefined ? { multisportDiscount } : {}),
+    ...(config.multisportMode !== undefined ? { multisportMode } : {}),
+    ...(venuePresets ? { venuePresets } : {}),
+  };
 };
 
 /** Resolve the effective SportConfig for a sport type from configured list or defaults */
@@ -120,7 +147,30 @@ export interface Participant {
   status: 'joined' | 'declined' | 'maybe' | 'waitlist';
   hasPaid: boolean;
   firstJoinedAt?: number; // Immutable timestamp of first joining (for Early Bird bonus)
+  waitlistedAt?: number;  // Timestamp when user joined waitlist (for FIFO order)
+  promotedAt?: number;    // Timestamp when user was auto-promoted from waitlist
   kudosReceived?: string[]; // E.g. ['setter', 'spikes']
+}
+
+export interface EventGuest {
+  id: string;
+  name: string;
+  invitedByUserId: string;
+  invitedByName: string;
+  status: 'joined' | 'waitlist';
+  hasPaid: boolean;
+  createdAt: number;
+}
+
+export type EventCommentTag = 'message' | 'carpool' | 'equipment' | 'late';
+
+export interface EventComment {
+  id: string;
+  userId: string;
+  userName: string;
+  text: string;
+  tag?: EventCommentTag;
+  createdAt: number;
 }
 
 export interface TeamMember {
@@ -170,6 +220,11 @@ export interface SportEvent {
   isCompacted?: boolean; // true if participants are embedded and separate attendance:* keys pruned
   compactedAt?: string;  // ISO timestamp of when compaction occurred
   eventAwards?: EventAwards; // Match awards (MVP, Fair-play, Ironman)
+  guests?: EventGuest[]; // "+1" / Host players
+  comments?: EventComment[]; // Event mini-chat / carpool notes
+  kudosLog?: { fromUserId: string; toUserId: string; tag: string }[];
+  multisportDiscount?: number;
+  multisportMode?: 'pool' | 'holder';
 }
 
 // ── Compacted Statistics Types ──
@@ -212,6 +267,10 @@ export interface AttendanceRecord {
   status: 'joined' | 'declined' | 'maybe' | 'waitlist';
   hasPaid: boolean;
   timestamp: number;
+  firstJoinedAt?: number;
+  waitlistedAt?: number;
+  promotedAt?: number;
+  kudosReceived?: string[];
 }
 
 export interface DebtItem {

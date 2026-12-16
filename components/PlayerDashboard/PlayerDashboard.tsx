@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { User, SportEvent, PLAYER_POSITIONS, PlayerPosition } from '../../types';
+import { User, SportEvent, PLAYER_POSITIONS, PlayerPosition, Badge } from '../../types';
 import { computePlayerGamification } from '../../services/gamificationEngine';
+import { computeUserStats, computeExtendedBadges } from '../../services/statsEngine';
 import { PlayerHeroCard } from './PlayerHeroCard';
 import { PlayerRadarChart } from './PlayerRadarChart';
 import { PlayerQuestsCard } from './PlayerQuestsCard';
@@ -51,6 +52,25 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
   const gamification = useMemo(() => {
     return computePlayerGamification(events, currentUser.id, currentUser, allUserIds);
   }, [events, currentUser, allUserIds]);
+
+  const earnedBadges = useMemo<Badge[]>(() => {
+    const pastEvents = events.filter(e => new Date(e.date) <= new Date());
+    const statsMap = computeUserStats(pastEvents);
+    const badges = computeExtendedBadges(statsMap, pastEvents).filter(b => b.userId === currentUser.id);
+    if (gamification.mvpAwardsCount > 0 && !badges.some(b => b.type === 'mvpMonth')) {
+      badges.push({
+        type: 'mvpMonth',
+        label: 'Hvězda měsíce',
+        description: 'Zvolen nejlepším hráčem',
+        iconName: 'Star',
+        userId: currentUser.id,
+        userName: currentUser.name,
+        photoUrl: currentUser.photoUrl,
+        value: `${gamification.mvpAwardsCount}× MVP`,
+      });
+    }
+    return badges;
+  }, [events, currentUser.id, currentUser.name, currentUser.photoUrl, gamification.mvpAwardsCount]);
 
   const handleSaveProfile = async () => {
     if (!onUpdateUser) return;
@@ -140,7 +160,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
       </div>
 
       {/* 3. Badges Showcase (Síň slávy) */}
-      <PlayerBadgesShowcase userBadges={[]} />
+      <PlayerBadgesShowcase userBadges={earnedBadges} />
 
       {/* Profile Edit Modal / Bottom Sheet rendered via Portal directly to body */}
       {isEditingProfile && (typeof document !== 'undefined'

@@ -1,4 +1,4 @@
-import { SportEvent, User, AttendanceRecord, Participant, BankAccount, SportConfig, SportType, VALID_SPORT_TYPES, DEFAULT_SPORT_CONFIGS, normalizeSportConfig, Issue, Team, TeamAuthResponse, CompactedStats, SportStatsBundle, UserStats, PlayerFormTrend, NemesisData, ClutchData } from '../types';
+import { SportEvent, User, AttendanceRecord, Participant, BankAccount, SportConfig, SportType, VALID_SPORT_TYPES, DEFAULT_SPORT_CONFIGS, normalizeSportConfig, Issue, Team, TeamAuthResponse, CompactedStats, SportStatsBundle, UserStats, PlayerFormTrend, NemesisData, ClutchData, EventComment } from '../types';
 import {
   computeUserStats, computeEloRatings, computeFormTrend, computeDayHeatmap,
   computeNemesis, computeClutchFactor, computeReliabilityScore, computeLeaderboard,
@@ -335,19 +335,41 @@ export const deleteUserPhoto = async (userId: string): Promise<void> => {
 
 // --- Attendance ---
 
-export const updateAttendance = async (eventId: string, userId: string, status: Participant['status'], hasPaid?: boolean): Promise<void> => {
+export const updateAttendance = async (
+  eventId: string,
+  userId: string,
+  status: Participant['status'],
+  hasPaid?: boolean,
+  extra?: { waitlistedAt?: number; promotedAt?: number | null },
+): Promise<void> => {
   if (!useApi()) {
+    const now = Date.now();
+    const all = getLS<AttendanceRecord>(LS_ATTENDANCE);
+    const existingIndex = all.findIndex(a => a.eventId === eventId && a.userId === userId);
+    const existing = existingIndex >= 0 ? all[existingIndex] : undefined;
+    const firstJoinedAt = status === 'joined'
+      ? (existing?.firstJoinedAt ?? now)
+      : existing?.firstJoinedAt;
+    const waitlistedAt = status === 'waitlist'
+      ? (extra?.waitlistedAt ?? existing?.waitlistedAt ?? now)
+      : undefined;
+    const promotedAt = extra?.promotedAt !== undefined
+      ? (extra.promotedAt === null ? undefined : extra.promotedAt)
+      : (status === 'declined' || status === 'maybe' ? undefined : existing?.promotedAt);
+
     const record: AttendanceRecord = {
       eventId,
       userId,
       status,
-      hasPaid: hasPaid || false,
-      timestamp: Date.now()
+      hasPaid: hasPaid ?? existing?.hasPaid ?? false,
+      timestamp: now,
+      ...(firstJoinedAt !== undefined ? { firstJoinedAt } : {}),
+      ...(waitlistedAt !== undefined ? { waitlistedAt } : {}),
+      ...(promotedAt !== undefined ? { promotedAt } : {}),
+      ...(existing?.kudosReceived ? { kudosReceived: existing.kudosReceived } : {}),
     };
-    const all = getLS<AttendanceRecord>(LS_ATTENDANCE);
-    const existingIndex = all.findIndex(a => a.eventId === eventId && a.userId === userId);
     if (existingIndex >= 0) {
-      all[existingIndex] = { ...all[existingIndex], ...record };
+      all[existingIndex] = record;
     } else {
       all.push(record);
     }
@@ -357,7 +379,71 @@ export const updateAttendance = async (eventId: string, userId: string, status: 
 
   await apiFetch<void>('/attendance', {
     method: 'PUT',
-    body: JSON.stringify({ eventId, userId, status, hasPaid }),
+    body: JSON.stringify({ eventId, userId, status, hasPaid, ...extra }),
+  });
+  invalidateEventsCache();
+};
+
+export const markUserEventsPaid = async (
+  userId: string,
+  eventIds: string[],
+  hasPaid = true,
+): Promise<void> => {
+  if (!userId || eventIds.length === 0) return;
+
+  if (!useApi()) {
+    const targetEvents = new Set(eventIds);
+    const now = Date.now();
+
+    // Update compacted events' embedded participants if present
+    const rawEvents = getLS<SportEvent>(LS_EVENTS);
+    let eventsChanged = false;
+    const updatedEvents = rawEvents.map(ev => {
+      if (targetEvents.has(ev.id) && ev.isCompacted && Array.isArray(ev.participants)) {
+        eventsChanged = true;
+        return {
+          ...ev,
+          participants: ev.participants.map(p =>
+            p.userId === userId ? { ...p, hasPaid } : p
+          ),
+        };
+      }
+      return ev;
+    });
+    if (eventsChanged) {
+      setLS(LS_EVENTS, updatedEvents);
+    }
+
+    const all = getLS<AttendanceRecord>(LS_ATTENDANCE);
+    const updatedEventIds = new Set<string>();
+    const next = all.map(a => {
+      if (a.userId === userId && targetEvents.has(a.eventId)) {
+        updatedEventIds.add(a.eventId);
+        return { ...a, hasPaid, timestamp: now };
+      }
+      return a;
+    });
+
+    for (const eid of targetEvents) {
+      const ev = rawEvents.find(e => e.id === eid);
+      if (!updatedEventIds.has(eid) && !ev?.isCompacted) {
+        next.push({
+          eventId: eid,
+          userId,
+          status: 'joined',
+          hasPaid,
+          timestamp: now,
+        });
+      }
+    }
+
+    setLS(LS_ATTENDANCE, next);
+    return;
+  }
+
+  await apiFetch<void>('/attendance', {
+    method: 'PUT',
+    body: JSON.stringify({ userId, eventIds, hasPaid }),
   });
   invalidateEventsCache();
 };
@@ -420,7 +506,11 @@ export const getEvents = async (): Promise<SportEvent[]> => {
           name: user ? user.name : 'Neznámý',
           photoUrl: user?.photoUrl,
           status: record.status,
-          hasPaid: record.hasPaid
+          hasPaid: record.hasPaid,
+          ...(record.firstJoinedAt !== undefined ? { firstJoinedAt: record.firstJoinedAt } : {}),
+          ...(record.waitlistedAt !== undefined ? { waitlistedAt: record.waitlistedAt } : {}),
+          ...(record.promotedAt !== undefined ? { promotedAt: record.promotedAt } : {}),
+          ...(record.kudosReceived !== undefined ? { kudosReceived: record.kudosReceived } : {}),
         };
       });
       const rawType = (event as any).sportType ?? 'volejbal';
@@ -525,6 +615,100 @@ export const deleteEvent = async (id: string): Promise<SportEvent[]> => {
   });
   invalidateEventsCache();
   return getEvents();
+};
+
+export const addEventComment = async (
+  eventId: string,
+  comment: Omit<EventComment, 'id' | 'createdAt'> & { id?: string; createdAt?: number },
+): Promise<EventComment[]> => {
+  const newComment: EventComment = {
+    id: comment.id || generateId(),
+    userId: comment.userId,
+    userName: comment.userName,
+    text: comment.text.trim().slice(0, 280),
+    tag: comment.tag ?? 'message',
+    createdAt: comment.createdAt ?? Date.now(),
+  };
+
+  if (!useApi()) {
+    const events = getLS<Omit<SportEvent, 'participants'>>(LS_EVENTS);
+    const idx = events.findIndex(e => e.id === eventId);
+    if (idx === -1) return [newComment];
+    const prev = Array.isArray(events[idx].comments) ? events[idx].comments! : [];
+    const nextComments = [...prev, newComment].slice(-50);
+    events[idx] = { ...events[idx], comments: nextComments };
+    setLS(LS_EVENTS, events);
+    return nextComments;
+  }
+
+  const res = await apiFetch<{ success: boolean; comments: EventComment[] }>('/events', {
+    method: 'PUT',
+    body: JSON.stringify({ id: eventId, action: 'add-comment', comment: newComment }),
+  });
+  invalidateEventsCache();
+  return res.comments;
+};
+
+export const deleteEventComment = async (eventId: string, commentId: string): Promise<EventComment[]> => {
+  if (!useApi()) {
+    const events = getLS<Omit<SportEvent, 'participants'>>(LS_EVENTS);
+    const idx = events.findIndex(e => e.id === eventId);
+    if (idx === -1) return [];
+    const prev = Array.isArray(events[idx].comments) ? events[idx].comments! : [];
+    const nextComments = prev.filter(c => c.id !== commentId);
+    events[idx] = { ...events[idx], comments: nextComments };
+    setLS(LS_EVENTS, events);
+    return nextComments;
+  }
+
+  const res = await apiFetch<{ success: boolean; comments: EventComment[] }>('/events', {
+    method: 'PUT',
+    body: JSON.stringify({ id: eventId, action: 'delete-comment', commentId }),
+  });
+  invalidateEventsCache();
+  return res.comments;
+};
+
+export const addEventKudos = async (
+  eventId: string,
+  toUserId: string,
+  fromUserId: string,
+  tag: string,
+): Promise<void> => {
+  if (fromUserId === toUserId) {
+    throw new Error('Nemůžete udělit pochvalu sami sobě.');
+  }
+
+  if (!useApi()) {
+    const events = getLS<SportEvent>(LS_EVENTS);
+    const idx = events.findIndex(e => e.id === eventId);
+    if (idx !== -1) {
+      const prevLog = Array.isArray(events[idx].kudosLog) ? events[idx].kudosLog! : [];
+      if (prevLog.some(k => k.fromUserId === fromUserId && k.toUserId === toUserId)) {
+        throw new Error('Tomuto hráči jste již na této události pochvalu udělil(a).');
+      }
+      events[idx] = {
+        ...events[idx],
+        kudosLog: [...prevLog, { fromUserId, toUserId, tag }],
+      };
+      setLS(LS_EVENTS, events);
+    }
+
+    const attendance = getLS<AttendanceRecord>(LS_ATTENDANCE);
+    const attIdx = attendance.findIndex(a => a.eventId === eventId && a.userId === toUserId);
+    if (attIdx !== -1) {
+      const prevKudos = attendance[attIdx].kudosReceived || [];
+      attendance[attIdx] = { ...attendance[attIdx], kudosReceived: [...prevKudos, tag] };
+      setLS(LS_ATTENDANCE, attendance);
+    }
+    return;
+  }
+
+  await apiFetch('/events', {
+    method: 'PUT',
+    body: JSON.stringify({ id: eventId, action: 'add-kudos', toUserId, fromUserId, tag }),
+  });
+  invalidateEventsCache();
 };
 
 // --- Bank Accounts ---

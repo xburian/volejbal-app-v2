@@ -1,5 +1,5 @@
 import React from 'react';
-import { SportEvent, SportConfig, SportType, SPORT_EMOJI } from '../types';
+import { SportEvent, SportConfig, SportType, SPORT_EMOJI, User } from '../types';
 import { EventCard } from './EventCard';
 import { Plus, ListFilter, Calendar as CalendarIcon, ArrowLeft } from 'lucide-react';
 import { format } from 'date-fns';
@@ -23,6 +23,10 @@ interface EventListProps {
   sportFilter?: SportType | null;
   /** Callback when sport filter changes */
   onSportFilterChange?: (sport: SportType | null) => void;
+  currentUser?: User | null;
+  allUsers?: User[];
+  onQuickRsvp?: (eventId: string, status: 'joined' | 'declined') => void;
+  savingRsvpEventIds?: Set<string>;
 }
 
 export const EventList: React.FC<EventListProps> = ({
@@ -38,6 +42,10 @@ export const EventList: React.FC<EventListProps> = ({
   sportConfigs = [],
   sportFilter = null,
   onSportFilterChange,
+  currentUser,
+  allUsers,
+  onQuickRsvp,
+  savingRsvpEventIds,
 }) => {
   const isUpcomingMode = selectedDate === null;
 
@@ -143,6 +151,10 @@ export const EventList: React.FC<EventListProps> = ({
               onDelete={onDeleteEvent}
               showChevron={showChevron}
               sportConfigs={sportConfigs}
+              currentUser={currentUser}
+              allUsers={allUsers}
+              onQuickRsvp={onQuickRsvp}
+              isRsvpSaving={savingRsvpEventIds?.has(event.id)}
             />
           ))
         )}

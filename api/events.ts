@@ -97,6 +97,8 @@ async function handleGet(res: ApiResponse, teamId: string) {
             status: record.status,
             hasPaid: record.hasPaid,
             firstJoinedAt: record.firstJoinedAt,
+            waitlistedAt: record.waitlistedAt,
+            promotedAt: record.promotedAt,
             kudosReceived: record.kudosReceived,
           });
         }
@@ -215,9 +217,11 @@ async function handleBatchPost(req: ApiRequest, res: ApiResponse, teamId: string
   return res.status(201).json({ success: true, ids, count: ids.length });
 }
 
-// PUT /api/events — update event
+// PUT /api/events — update event or perform atomic actions (comments, kudos)
+const VALID_COMMENT_TAGS = ['message', 'carpool', 'equipment', 'late'] as const;
+
 async function handlePut(req: ApiRequest, res: ApiResponse, teamId: string) {
-  const { participants: _participants, ...eventData } = req.body;
+  const { participants: _participants, action, comment, commentId, addKudos, ...eventData } = req.body || {};
 
   if (!eventData.id) {
     return res.status(400).json({ error: 'Event ID is required' });
@@ -234,6 +238,86 @@ async function handlePut(req: ApiRequest, res: ApiResponse, teamId: string) {
   const isTeamEvent = await redis.sismember(`team:${teamId}:events`, eventData.id);
   if (!isTeamEvent) {
     return res.status(403).json({ error: 'Tato událost nepatří do vašeho týmu.' });
+  }
+
+  // Atomic action: add comment (cap 50, max 280 chars)
+  if (action === 'add-comment') {
+    if (!comment || typeof comment.text !== 'string' || !comment.text.trim() || !comment.userId || !comment.userName) {
+      return res.status(400).json({ error: 'Platný komentář vyžaduje userId, userName a neprázdný text.' });
+    }
+    const cleanText = comment.text.trim().slice(0, 280);
+    const tag = VALID_COMMENT_TAGS.includes(comment.tag) ? comment.tag : 'message';
+    const newComment = {
+      id: comment.id || generateId(),
+      userId: String(comment.userId),
+      userName: String(comment.userName),
+      text: cleanText,
+      tag,
+      createdAt: Number(comment.createdAt) || Date.now(),
+    };
+    const prevComments = Array.isArray(parsed.comments) ? parsed.comments : [];
+    const nextComments = [...prevComments, newComment].slice(-50);
+    const updated = { ...parsed, comments: nextComments, teamId };
+    await redis.set(`event:${eventData.id}`, JSON.stringify(updated));
+    return res.status(200).json({ success: true, comments: nextComments });
+  }
+
+  // Atomic action: delete comment
+  if (action === 'delete-comment') {
+    if (!commentId) {
+      return res.status(400).json({ error: 'commentId is required' });
+    }
+    const prevComments = Array.isArray(parsed.comments) ? parsed.comments : [];
+    const nextComments = prevComments.filter((c: any) => c.id !== commentId);
+    const updated = { ...parsed, comments: nextComments, teamId };
+    await redis.set(`event:${eventData.id}`, JSON.stringify(updated));
+    return res.status(200).json({ success: true, comments: nextComments });
+  }
+
+  // Atomic action: add kudos (guard self-kudos and duplicate from same user on same event)
+  const kudosPayload = action === 'add-kudos' ? req.body : addKudos;
+  if (kudosPayload && typeof kudosPayload === 'object' && kudosPayload.tag && kudosPayload.fromUserId) {
+    const toUserId = String(kudosPayload.toUserId || eventData.toUserId || '');
+    const fromUserId = String(kudosPayload.fromUserId);
+    const tag = String(kudosPayload.tag).trim();
+    if (!toUserId || !tag) {
+      return res.status(400).json({ error: 'toUserId, fromUserId, and tag are required' });
+    }
+    if (fromUserId === toUserId) {
+      return res.status(400).json({ error: 'Nemůžete udělit pochvalu sami sobě.' });
+    }
+    const prevLog = Array.isArray(parsed.kudosLog) ? parsed.kudosLog : [];
+    if (prevLog.some((k: any) => k.fromUserId === fromUserId && k.toUserId === toUserId)) {
+      return res.status(409).json({ error: 'Tomuto hráči jste již na této události pochvalu udělil(a).' });
+    }
+
+    const nextLog = [...prevLog, { fromUserId, toUserId, tag }];
+    const updatedParticipants = Array.isArray(parsed.participants)
+      ? parsed.participants.map((p: any) =>
+          p.userId === toUserId
+            ? { ...p, kudosReceived: [...(p.kudosReceived || []), tag] }
+            : p
+        )
+      : parsed.participants;
+
+    // Also update live attendance record if present
+    const compositeKey = `${eventData.id}_${toUserId}`;
+    const rawAtt = await redis.get(`attendance:${compositeKey}`);
+    if (rawAtt) {
+      const att = parseJson(rawAtt);
+      att.kudosReceived = [...(att.kudosReceived || []), tag];
+      await redis.set(`attendance:${compositeKey}`, JSON.stringify(att));
+    }
+
+    const updated = {
+      ...parsed,
+      ...(updatedParticipants ? { participants: updatedParticipants } : {}),
+      kudosLog: nextLog,
+      teamId,
+    };
+    await redis.set(`event:${eventData.id}`, JSON.stringify(updated));
+    await redis.del(`team:${teamId}:stats`);
+    return res.status(200).json({ success: true, kudosLog: nextLog });
   }
 
   const updated = { ...parsed, ...eventData, teamId };
