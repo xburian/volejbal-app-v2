@@ -311,11 +311,90 @@ describe('useStatistics — timeFilter & active/inactive split', () => {
 
     expect(result.current.activeLeaderboard.length).toBeGreaterThan(0);
     expect(result.current.activeLeaderboard.some(e => e.userId === 'activeUser')).toBe(true);
+    expect(result.current.activeLeaderboard.every(e => e.activityStatus !== 'inactive')).toBe(true);
     expect(result.current.inactiveLeaderboard.some(e => e.userId === 'inactiveUser')).toBe(true);
+    expect(result.current.inactiveLeaderboard.every(e => e.activityStatus === 'inactive')).toBe(true);
+    expect(result.current.isReady).toBe(true);
 
     const activeEntry = result.current.activeLeaderboard.find(e => e.userId === 'activeUser')!;
     expect(activeEntry.recentResults).toBeDefined();
     expect(activeEntry.recentResults!.length).toBeGreaterThan(0);
+  });
+
+  it('handles loading, empty, future-only, null currentUser, and dayHeatmap threshold', () => {
+    const { result: loadingRes } = renderHook(() => useStatistics([makeEvent('e1', PAST, [])], makeUser('a'), true));
+    expect(loadingRes.current.isReady).toBe(false);
+
+    const { result: emptyRes } = renderHook(() => useStatistics([], makeUser('a'), false));
+    expect(emptyRes.current.isReady).toBe(false);
+
+    const { result: futureRes } = renderHook(() => useStatistics([makeEvent('e1', '2099-01-01', [])], makeUser('a'), false));
+    expect(futureRes.current.isReady).toBe(true);
+    expect(futureRes.current.personalStats).toBeNull();
+    expect(futureRes.current.leaderboard).toEqual([]);
+    expect(futureRes.current.activeLeaderboard).toEqual([]);
+    expect(futureRes.current.inactiveLeaderboard).toEqual([]);
+    expect(futureRes.current.badges).toEqual([]);
+    expect(futureRes.current.duoStats).toEqual([]);
+    expect(futureRes.current.monthlyTrends).toEqual([]);
+
+    const fourEvents = Array.from({ length: 4 }, (_, i) =>
+      makeEvent(`e${i}`, `2025-01-0${i + 1}`, [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }])
+    );
+    const { result: nullUserRes } = renderHook(() => useStatistics(fourEvents, null, false, [], 'all'));
+    expect(nullUserRes.current.personalStats).toBeNull();
+    expect(nullUserRes.current.dayHeatmap).toBeNull();
+    expect(nullUserRes.current.formTrend).toBeNull();
+
+    // 4 events < threshold (5) => dayHeatmap null; 5 events => populated
+    const { result: fourRes } = renderHook(() => useStatistics(fourEvents, makeUser('a'), false, [], 'all'));
+    expect(fourRes.current.dayHeatmap).toBeNull();
+
+    const fiveEvents = [
+      ...fourEvents,
+      makeEvent('e5', '2025-01-05', [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]),
+    ];
+    const { result: fiveRes } = renderHook(() => useStatistics(fiveEvents, makeUser('a'), false, [], 'all'));
+    expect(fiveRes.current.dayHeatmap).toHaveLength(7);
+    expect(fiveRes.current.dayHeatmap!.reduce((s, n) => s + n, 0)).toBe(5);
+  });
+
+  it('applies last3months and year time filters when >= 3 matching events exist and falls back otherwise', () => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const dRecent = (daysAgo: number) => {
+      const d = new Date(now);
+      d.setDate(d.getDate() - daysAgo);
+      return d.toISOString().slice(0, 10);
+    };
+
+    const threeRecent = [
+      makeEvent('r1', dRecent(5), [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]),
+      makeEvent('r2', dRecent(10), [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]),
+      makeEvent('r3', dRecent(15), [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]),
+    ];
+    const oldEvent = makeEvent('old', '2020-01-01', [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]);
+
+    // >= 3 recent events => filters out 2020 event
+    const { result: last3 } = renderHook(() => useStatistics([...threeRecent, oldEvent], makeUser('a'), false, [], 'last3months'));
+    expect(last3.current.personalStats?.eventsJoined).toBe(3);
+
+    // < 3 recent events => falls back to all past events (includes oldEvent)
+    const { result: last3Fallback } = renderHook(() => useStatistics([threeRecent[0], oldEvent], makeUser('a'), false, [], 'last3months'));
+    expect(last3Fallback.current.personalStats?.eventsJoined).toBe(2);
+
+    // year filter >= 3 in currentYear => excludes oldEvent
+    const threeThisYear = [
+      makeEvent('y1', `${currentYear}-01-01`, [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]),
+      makeEvent('y2', `${currentYear}-01-02`, [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]),
+      makeEvent('y3', `${currentYear}-01-03`, [{ userId: 'a', name: 'A', status: 'joined', hasPaid: true }]),
+    ];
+    const { result: yearFiltered } = renderHook(() => useStatistics([...threeThisYear, oldEvent], makeUser('a'), false, [], 'year'));
+    expect(yearFiltered.current.personalStats?.eventsJoined).toBe(3);
+
+    // year filter < 3 => falls back to all past events
+    const { result: yearFallback } = renderHook(() => useStatistics([threeThisYear[0], oldEvent], makeUser('a'), false, [], 'year'));
+    expect(yearFallback.current.personalStats?.eventsJoined).toBe(2);
   });
 });
 

@@ -768,5 +768,121 @@ describe('balanceTeams with forced strategy', () => {
     expect(result).not.toBeNull();
     expect(result![0].length + result![1].length).toBe(6);
   });
+
+  it('handles fixed teamSize in greedySwapBalance and randomPartitionBalance and detects partial team mismatches', () => {
+    const ratings: PlayerRating[] = [
+      { userId: 'p0', name: 'P0', gamesPlayed: 5, gamesWon: 5, winRate: 1, setWinRatio: 1, effectiveRating: 0.95, hasEnoughData: true },
+      { userId: 'p1', name: 'P1', gamesPlayed: 5, gamesWon: 4, winRate: 0.8, setWinRatio: 0.8, effectiveRating: 0.8, hasEnoughData: true },
+      { userId: 'p2', name: 'P2', gamesPlayed: 5, gamesWon: 1, winRate: 0.2, setWinRatio: 0.2, effectiveRating: 0.2, hasEnoughData: true },
+      { userId: 'p3', name: 'P3', gamesPlayed: 5, gamesWon: 0, winRate: 0, setWinRatio: 0, effectiveRating: 0.05, hasEnoughData: true },
+      { userId: 'p4', name: 'P4', gamesPlayed: 5, gamesWon: 2, winRate: 0.4, setWinRatio: 0.4, effectiveRating: 0.4, hasEnoughData: true },
+    ];
+
+    // Deterministic Math.random so initial partition puts strongest players together -> swap improves balance
+    const randSpy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    const [g0, g1] = greedySwapBalance(ratings, 2);
+    expect(g0).toHaveLength(2);
+    expect(g1).toHaveLength(2);
+
+    const [r0, r1] = randomPartitionBalance(ratings, 2);
+    expect(r0).toHaveLength(2);
+    expect(r1).toHaveLength(2);
+    randSpy.mockRestore();
+
+    // Partial team match: team0 matches, team1 differs => teamsAreSame must return false
+    const teamA: [any[], any[]] = [
+      [{ userId: 'u1', name: '1' }, { userId: 'u2', name: '2' }],
+      [{ userId: 'u3', name: '3' }, { userId: 'u4', name: '4' }],
+    ];
+    const teamB: [any[], any[]] = [
+      [{ userId: 'u1', name: '1' }, { userId: 'u2', name: '2' }],
+      [{ userId: 'u3', name: '3' }, { userId: 'u5', name: '5' }],
+    ];
+    expect(teamsAreSame(teamA, teamB)).toBe(false);
+    expect(teamsAreSame(teamA, [teamB[1], teamB[0]])).toBe(false);
+  });
+
+  it('computes teamRating for single-player subset and deterministic snake draft order', () => {
+    const ratings: PlayerRating[] = [
+      { userId: 'p0', name: 'P0', gamesPlayed: 5, gamesWon: 5, winRate: 1, setWinRatio: 1, effectiveRating: 0.9, hasEnoughData: true },
+      { userId: 'p1', name: 'P1', gamesPlayed: 5, gamesWon: 4, winRate: 0.8, setWinRatio: 0.8, effectiveRating: 0.7, hasEnoughData: true },
+      { userId: 'p2', name: 'P2', gamesPlayed: 5, gamesWon: 2, winRate: 0.4, setWinRatio: 0.4, effectiveRating: 0.4, hasEnoughData: true },
+      { userId: 'p3', name: 'P3', gamesPlayed: 5, gamesWon: 0, winRate: 0, setWinRatio: 0, effectiveRating: 0.2, hasEnoughData: true },
+    ];
+
+    expect(teamRating([{ userId: 'p0', name: 'P0' }], ratings)).toBeCloseTo(0.9);
+    expect(teamRating([{ userId: 'p3', name: 'P3' }], ratings)).toBeCloseTo(0.2);
+
+    // Zero jitter when Math.random === 0.5 => exact snake draft: [p0, p3] vs [p1, p2]
+    const randSpy = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const [s0, s1] = jitteredSnakeDraft(ratings, null, 0.08);
+    expect(s0.map(m => m.userId)).toEqual(['p0', 'p3']);
+    expect(s1.map(m => m.userId)).toEqual(['p1', 'p2']);
+
+    // Fixed teamSize = 1 with 4 players => only top 2 drafted: [p0] vs [p1]
+    const [f0, f1] = jitteredSnakeDraft(ratings, 1, 0.08);
+    expect(f0.map(m => m.userId)).toEqual(['p0']);
+    expect(f1.map(m => m.userId)).toEqual(['p1']);
+    randSpy.mockRestore();
+  });
+
+  it('tracks multi-member round wins and set ratios in computePlayerRatings', () => {
+    const events: any[] = [
+      {
+        id: 'e1',
+        date: '2026-01-01',
+        participants: [
+          { userId: 'u1', name: 'U1', status: 'joined', hasPaid: true },
+          { userId: 'u2', name: 'U2', status: 'joined', hasPaid: true },
+          { userId: 'u3', name: 'U3', status: 'joined', hasPaid: true },
+          { userId: 'u4', name: 'U4', status: 'joined', hasPaid: true },
+        ],
+        teams: [
+          [{ userId: 'u1', name: 'U1' }, { userId: 'u2', name: 'U2' }],
+          [{ userId: 'u3', name: 'U3' }, { userId: 'u4', name: 'U4' }],
+        ],
+        winningTeam: 0,
+        score: [[25, 20], [25, 18]],
+      },
+      {
+        id: 'e2',
+        date: '2026-01-02',
+        participants: [],
+        teams: [
+          [{ userId: 'u1', name: 'U1' }, { userId: 'u2', name: 'U2' }],
+          [{ userId: 'u3', name: 'U3' }, { userId: 'u4', name: 'U4' }],
+        ],
+        winningTeam: 0,
+        score: [[25, 19]],
+      },
+      {
+        id: 'e3',
+        date: '2026-01-03',
+        participants: [],
+        teams: [
+          [{ userId: 'u1', name: 'U1' }, { userId: 'u2', name: 'U2' }],
+          [{ userId: 'u3', name: 'U3' }, { userId: 'u4', name: 'U4' }],
+        ],
+        winningTeam: 1,
+        score: [[15, 25]],
+      },
+    ];
+
+    const ratings = computePlayerRatings(
+      events,
+      [
+        makeParticipant('u1'),
+        makeParticipant('u3'),
+      ]
+    );
+    const r1 = ratings.find(r => r.userId === 'u1')!;
+    const r3 = ratings.find(r => r.userId === 'u3')!;
+    expect(r1.gamesPlayed).toBe(3);
+    expect(r1.gamesWon).toBe(2);
+    expect(r1.setWinRatio).toBeCloseTo((25 / 45 + 25 / 43 + 25 / 44 + 15 / 40) / 4);
+    expect(r3.gamesPlayed).toBe(3);
+    expect(r3.gamesWon).toBe(1);
+    expect(r3.setWinRatio).toBeCloseTo((20 / 45 + 18 / 43 + 19 / 44 + 25 / 40) / 4);
+  });
 });
 

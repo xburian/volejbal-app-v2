@@ -191,4 +191,123 @@ describe('Compactor Engine (api/_utils/compactor.ts)', () => {
       expect(await redis.get('photo:p-active')).not.toBeNull();
     });
   });
+
+  describe('Additional Compactor Edge & Boundary Cases', () => {
+    it('releases lock in withTeamLock even when callback throws', async () => {
+      await expect(
+        withTeamLock('team-err', async () => {
+          throw new Error('boom');
+        }, redis as any)
+      ).rejects.toThrow('boom');
+
+      expect(await redis.get('lock:team:team-err:compaction')).toBeNull();
+    });
+
+    it('returns failure for missing event and idempotently skips already-compacted event', async () => {
+      const missing = await compactSingleEvent('non-existent', 'team-1', redis as any);
+      expect(missing).toEqual({ success: false, prunedKeysCount: 0 });
+
+      await redis.set('event:e-done', JSON.stringify({ id: 'e-done', isCompacted: true, participants: [] }));
+      const alreadyDone = await compactSingleEvent('e-done', 'team-1', redis as any);
+      expect(alreadyDone).toEqual({ success: true, prunedKeysCount: 0 });
+    });
+
+    it('computes per-sport bundles when team has multiple past sports and merges live attendance', async () => {
+      await redis.set('user:u1', JSON.stringify({ id: 'u1', name: 'Alice' }));
+      await redis.set('user:u2', JSON.stringify({ id: 'u2', name: 'Bob' }));
+      await redis.sadd('team:team-multi:users', 'u1', 'u2');
+
+      const e1 = {
+        id: 'e1',
+        title: 'Volejbal 1',
+        date: '2026-02-01',
+        sportType: 'volejbal',
+        teamId: 'team-multi',
+        participants: [{ userId: 'u1', name: 'OldName', status: 'joined', hasPaid: false }],
+      };
+      await redis.set('event:e1', JSON.stringify(e1));
+      await redis.set('attendance:e1_u2', JSON.stringify({ eventId: 'e1', userId: 'u2', status: 'joined', hasPaid: true }));
+      await redis.sadd('attendance:event:e1', 'e1_u2');
+
+      const e2 = {
+        id: 'e2',
+        title: 'Tenis 1',
+        date: '2026-02-10',
+        sportType: 'tenis',
+        teamId: 'team-multi',
+        participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: true }],
+      };
+      await redis.set('event:e2', JSON.stringify(e2));
+
+      const future = {
+        id: 'e-future',
+        title: 'Future',
+        date: '2099-01-01',
+        sportType: 'badminton',
+        teamId: 'team-multi',
+        participants: [],
+      };
+      await redis.set('event:e-future', JSON.stringify(future));
+      await redis.sadd('team:team-multi:events', 'e1', 'e2', 'e-future');
+
+      const stats = await computeTeamCompactedStats('team-multi', redis as any);
+      expect(stats.pastEventsCount).toBe(2);
+      expect(stats.primarySport).toBeUndefined();
+      expect(stats.activeSports).toEqual(expect.arrayContaining(['volejbal', 'tenis']));
+      expect(stats.activeSports).not.toContain('badminton');
+      expect(stats.bySport.volejbal?.totalEventsCount).toBe(1);
+      expect(stats.bySport.tenis?.totalEventsCount).toBe(1);
+    });
+
+    it('refreshes embedded participants when no live keys exist, falls back to Neznamy, prunes user sets, and prunes expired tokens & orphaned photos', async () => {
+      await redis.set('user:u1', JSON.stringify({ id: 'u1', name: 'New Alice', photoUrl: '/api/photos?id=u1&v=2' }));
+      await redis.sadd('team:team-p:users', 'u1');
+      await redis.sadd('users:all', 'u1');
+
+      // Event with embedded participants and no live keys
+      await redis.set(
+        'event:e-emb',
+        JSON.stringify({
+          id: 'e-emb',
+          date: '2026-01-01',
+          participants: [
+            { userId: 'u1', name: 'Old Alice', status: 'joined', hasPaid: true },
+            { userId: 'u-gone', name: 'Former', status: 'joined', hasPaid: false },
+          ],
+        })
+      );
+      const resEmb = await compactSingleEvent('e-emb', 'team-p', redis as any);
+      expect(resEmb).toEqual({ success: true, prunedKeysCount: 0 });
+      const updatedEmb = JSON.parse(await redis.get('event:e-emb'));
+      expect(updatedEmb.participants).toEqual([
+        { userId: 'u1', name: 'New Alice', photoUrl: '/api/photos?id=u1&v=2', status: 'joined', hasPaid: true },
+        { userId: 'u-gone', name: 'Former', photoUrl: undefined, status: 'joined', hasPaid: false },
+      ]);
+
+      // Live key for missing user -> 'Neznámý' and prune attendance:user:*
+      await redis.set('event:e-ghost', JSON.stringify({ id: 'e-ghost', date: '2026-01-01' }));
+      await redis.set('attendance:e-ghost_u99', JSON.stringify({ eventId: 'e-ghost', userId: 'u99', status: 'joined', hasPaid: false }));
+      await redis.sadd('attendance:event:e-ghost', 'e-ghost_u99');
+      await redis.sadd('attendance:user:u99', 'e-ghost_u99');
+      await compactSingleEvent('e-ghost', 'team-p', redis as any);
+      const updatedGhost = JSON.parse(await redis.get('event:e-ghost'));
+      expect(updatedGhost.participants[0].name).toBe('Neznámý');
+      expect(await redis.smembers('attendance:user:u99')).toEqual([]);
+
+      // pruneExpiredTokens & pruneOrphanedPhotos
+      await redis.set('refreshtoken:valid', JSON.stringify({ teamId: 'team-p' }), { ex: 3600 });
+      await redis.set('refreshtoken:expired', JSON.stringify({ teamId: 'team-p' }), { ex: -1 });
+      const prunedToks = await pruneExpiredTokens(redis as any);
+      expect(prunedToks).toBe(1);
+      expect(await redis.get('refreshtoken:valid')).not.toBeNull();
+      expect(await redis.get('refreshtoken:expired')).toBeNull();
+
+      await redis.set('photo:u1', 'keep');
+      await redis.set('photo:orphan', 'drop');
+      const prunedPhotos = await pruneOrphanedPhotos(redis as any);
+      expect(prunedPhotos).toBe(1);
+      expect(await redis.get('photo:u1')).toBe('keep');
+      expect(await redis.get('photo:orphan')).toBeNull();
+    });
+  });
 });

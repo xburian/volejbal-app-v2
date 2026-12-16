@@ -88,18 +88,21 @@ describe('API /api/attendance', () => {
     const res = createMockRes();
     await handler(createMockReq('GET'), res);
     expect(res.statusCode).toBe(405);
+    expect(res.data.error).toBe('Method not allowed. Use PUT.');
   });
 
   it('rejects unauthenticated requests with 401', async () => {
     const res = createMockRes();
     await handler(createMockReq('PUT', { eventId: 'e1', userIds: ['u1'], hasPaid: true }, null), res);
     expect(res.statusCode).toBe(401);
+    expect(res.data.error).toBe('Neautorizováno. Přihlaste se prosím k týmu.');
   });
 
   it('validates bulk payload', async () => {
     const res = createMockRes();
     await handler(createMockReq('PUT', { eventId: 'e1', userIds: [], hasPaid: true }), res);
     expect(res.statusCode).toBe(400);
+    expect(res.data.error).toBe('eventId, non-empty userIds array, and boolean hasPaid are required');
   });
 
   it('marks multiple live attendance records as paid and invalidates stats cache', async () => {
@@ -163,5 +166,129 @@ describe('API /api/attendance', () => {
       { userId: 'u3', name: 'C', status: 'declined', hasPaid: false },
     ]);
     expect(await mockRedisInstance.get(`team:${TEAM_ID}:stats`)).toBeNull();
+  });
+
+  it('validates single-user attendance required fields', async () => {
+    const res = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e1', userId: 'u1' }), res);
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('creates and merges live single-user attendance while preserving firstJoinedAt', async () => {
+    await mockRedisInstance.set('event:e2', JSON.stringify({ id: 'e2', title: 'Live' }));
+
+    const r1 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e2', userId: 'u1', status: 'joined' }), r1);
+    expect(r1.statusCode).toBe(200);
+    expect(r1.data).toEqual({ success: true, compacted: false });
+
+    const saved1 = JSON.parse(await mockRedisInstance.get('attendance:e2_u1'));
+    expect(saved1.status).toBe('joined');
+    expect(saved1.hasPaid).toBe(false);
+    expect(saved1.firstJoinedAt).toBeDefined();
+    const origFirstJoinedAt = saved1.firstJoinedAt;
+
+    // Second update toggling hasPaid preserves firstJoinedAt
+    const r2 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e2', userId: 'u1', status: 'joined', hasPaid: true }), r2);
+    expect(r2.statusCode).toBe(200);
+    const saved2 = JSON.parse(await mockRedisInstance.get('attendance:e2_u1'));
+    expect(saved2.hasPaid).toBe(true);
+    expect(saved2.firstJoinedAt).toBe(origFirstJoinedAt);
+  });
+
+  it('updates existing and appends new participant on compacted events', async () => {
+    await mockRedisInstance.set('user:u2', JSON.stringify({ id: 'u2', name: 'Bob', photoUrl: '/p/u2' }));
+    await mockRedisInstance.set(
+      'event:e-comp-single',
+      JSON.stringify({
+        id: 'e-comp-single',
+        isCompacted: true,
+        participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false }],
+      })
+    );
+
+    // Update existing participant
+    const r1 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-comp-single', userId: 'u1', status: 'joined', hasPaid: true }), r1);
+    expect(r1.statusCode).toBe(200);
+    expect(r1.data).toEqual({ success: true, compacted: true });
+
+    // Append new participant looked up from user:{userId}
+    const r2 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-comp-single', userId: 'u2', status: 'waitlist' }), r2);
+    expect(r2.statusCode).toBe(200);
+
+    const updated = JSON.parse(await mockRedisInstance.get('event:e-comp-single'));
+    expect(updated.participants).toHaveLength(2);
+    expect(updated.participants[0]).toMatchObject({ userId: 'u1', hasPaid: true });
+    expect(updated.participants[1]).toMatchObject({ userId: 'u2', name: 'Bob', status: 'waitlist', hasPaid: false });
+  });
+
+  it('validates bulk payment inputs, preserves existing waitlist/timestamps, falls back to Neznamy on missing user, and returns 500 on Redis failure', async () => {
+    const rBad1 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e1', userIds: [], hasPaid: true }), rBad1);
+    expect(rBad1.statusCode).toBe(400);
+    expect(rBad1.data.error).toContain('non-empty userIds');
+
+    const rBad2 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e1', userIds: ['u1'], hasPaid: 'yes' }), rBad2);
+    expect(rBad2.statusCode).toBe(400);
+
+    // Live bulk payment preserves prior waitlist status and old joined timestamp
+    await mockRedisInstance.set('event:e-live', JSON.stringify({ id: 'e-live' }));
+    await mockRedisInstance.set(
+      'attendance:e-live_u1',
+      JSON.stringify({ eventId: 'e-live', userId: 'u1', status: 'waitlist', hasPaid: false, timestamp: 111 })
+    );
+    await mockRedisInstance.set(
+      'attendance:e-live_u2',
+      JSON.stringify({ eventId: 'e-live', userId: 'u2', status: 'joined', hasPaid: false, timestamp: 222 })
+    );
+    const rBulkLive = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-live', userIds: ['u1', 'u2'], hasPaid: true }), rBulkLive);
+    expect(rBulkLive.statusCode).toBe(200);
+    expect(rBulkLive.data).toEqual({ success: true, compacted: false, updatedCount: 2 });
+    const rec1 = JSON.parse(await mockRedisInstance.get('attendance:e-live_u1'));
+    expect(rec1.status).toBe('waitlist');
+    expect(rec1.firstJoinedAt).toBeUndefined();
+    const rec2 = JSON.parse(await mockRedisInstance.get('attendance:e-live_u2'));
+    expect(rec2.firstJoinedAt).toBe(222);
+    expect(await mockRedisInstance.smembers('attendance:user:u1')).toContain('e-live_u1');
+
+    // Compacted missing user fallback name 'Neznámý'
+    await mockRedisInstance.set(
+      'event:e-comp-ghost',
+      JSON.stringify({ id: 'e-comp-ghost', isCompacted: true, participants: [] })
+    );
+    const rGhost = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-comp-ghost', userId: 'ghost', status: 'joined' }), rGhost);
+    expect(rGhost.statusCode).toBe(200);
+    const compGhost = JSON.parse(await mockRedisInstance.get('event:e-comp-ghost'));
+    expect(compGhost.participants[0]).toMatchObject({ userId: 'ghost', name: 'Neznámý', hasPaid: false });
+
+    // Implicitly compacted detection (participants non-empty and attendanceKeys empty without isCompacted flag)
+    await mockRedisInstance.set(
+      'event:e-implicit-comp',
+      JSON.stringify({ id: 'e-implicit-comp', participants: [{ userId: 'u1', name: 'A', status: 'joined', hasPaid: false }] })
+    );
+    const rImpBulk = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-implicit-comp', userIds: ['u1'], hasPaid: true }), rImpBulk);
+    expect(rImpBulk.statusCode).toBe(200);
+    expect(rImpBulk.data.compacted).toBe(true);
+    const rImpSingle = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-implicit-comp', userId: 'u1', status: 'declined' }), rImpSingle);
+    expect(rImpSingle.statusCode).toBe(200);
+    expect(rImpSingle.data.compacted).toBe(true);
+
+    // 500 error catch path
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const getSpy = vi.spyOn(mockRedisInstance, 'get').mockRejectedValueOnce(new Error('Redis boom'));
+    const r500 = createMockRes();
+    await handler(createMockReq('PUT', { eventId: 'e-live', userId: 'u1', status: 'joined' }), r500);
+    expect(r500.statusCode).toBe(500);
+    expect(r500.data.error).toBe('Redis boom');
+    getSpy.mockRestore();
+    errSpy.mockRestore();
   });
 });

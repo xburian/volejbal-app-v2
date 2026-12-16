@@ -27,3 +27,8 @@ dist-ssr
 
 # Database backups
 backups/*.json
+
+# Stryker & coverage reports
+reports/
+coverage/
+.stryker-tmp/

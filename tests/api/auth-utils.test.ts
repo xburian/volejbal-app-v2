@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import crypto from 'node:crypto';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   hashPassword,
   verifyPassword,
@@ -7,6 +8,7 @@ import {
   createRefreshToken,
   getAuthTeam,
   getClientIp,
+  checkRateLimit,
 } from '../../api/_utils/auth.js';
 
 describe('api/utils/auth', () => {
@@ -30,7 +32,10 @@ describe('api/utils/auth', () => {
     it('handles invalid stored hashes gracefully', () => {
       expect(verifyPassword('1234', '')).toBe(false);
       expect(verifyPassword('1234', 'malformed')).toBe(false);
+      expect(verifyPassword('1234', ':abcd')).toBe(false);
+      expect(verifyPassword('1234', 'abcd:')).toBe(false);
       expect(verifyPassword('1234', 'salt:nothex')).toBe(false);
+      expect(verifyPassword('1234', `${'00'.repeat(16)}:deadbeef`)).toBe(false);
     });
   });
 
@@ -98,6 +103,78 @@ describe('api/utils/auth', () => {
     it('falls back to socket remoteAddress or 127.0.0.1', () => {
       expect(getClientIp({ headers: {}, socket: { remoteAddress: '192.168.1.5' } })).toBe('192.168.1.5');
       expect(getClientIp({})).toBe('127.0.0.1');
+    });
+  });
+
+  describe('Access Token Expiry & Rate Limit Boundaries', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('rejects expired access tokens after 2 hours', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-06-01T10:00:00Z'));
+      const token = createAccessToken({ teamId: 'team-1', teamName: 'nahravame-si' });
+      expect(verifyAccessToken(token)).toEqual({ teamId: 'team-1', teamName: 'nahravame-si' });
+
+      // Advance 2 hours exact boundary (exp === now -> still valid), then +1s -> expired
+      vi.advanceTimersByTime(2 * 60 * 60 * 1000);
+      expect(verifyAccessToken(token)).toEqual({ teamId: 'team-1', teamName: 'nahravame-si' });
+      vi.advanceTimersByTime(1000);
+      expect(verifyAccessToken(token)).toBeNull();
+    });
+
+    it('rejects tokens missing teamId/teamName or with invalid JSON body, and trims header token/IP', () => {
+      const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+      const sign = (bodyB64: string) => {
+        const sig = crypto
+          .createHmac('sha256', 'fallback-dev-secret-do-not-use-in-production')
+          .update(`${header}.${bodyB64}`)
+          .digest('base64url');
+        return `${header}.${bodyB64}.${sig}`;
+      };
+
+      const noTeamIdBody = Buffer.from(JSON.stringify({ teamName: 'OnlyName' })).toString('base64url');
+      expect(verifyAccessToken(sign(noTeamIdBody))).toBeNull();
+
+      const noTeamNameBody = Buffer.from(JSON.stringify({ teamId: 't1' })).toString('base64url');
+      expect(verifyAccessToken(sign(noTeamNameBody))).toBeNull();
+
+      const badJsonBody = Buffer.from('{not-json').toString('base64url');
+      expect(verifyAccessToken(sign(badJsonBody))).toBeNull();
+
+      expect(getClientIp({ headers: { 'x-forwarded-for': ' 203.0.113.1 , 10.0.0.1' } })).toBe('203.0.113.1');
+      const tok = createAccessToken({ teamId: 'team-3', teamName: 'T3' });
+      expect(getAuthTeam({ headers: { authorization: `Bearer   ${tok}  ` } })).toEqual({
+        teamId: 'team-3',
+        teamName: 'T3',
+      });
+    });
+
+    it('accepts capitalized Authorization header in getAuthTeam', () => {
+      const token = createAccessToken({ teamId: 'team-2', teamName: 'Tým 2' });
+      expect(getAuthTeam({ headers: { Authorization: `Bearer ${token}` } })).toEqual({
+        teamId: 'team-2',
+        teamName: 'Tým 2',
+      });
+    });
+
+    it('enforces exact limit boundary in checkRateLimit and fails open on Redis error', async () => {
+      let counter = 0;
+      const redisMock = {
+        incr: vi.fn(async () => ++counter),
+        expire: vi.fn(async () => 1),
+      };
+
+      expect(await checkRateLimit(redisMock, '1.2.3.4', 2, 60)).toBe(true); // count=1 <= 2
+      expect(redisMock.expire).toHaveBeenCalledWith('ratelimit:auth:1.2.3.4', 60);
+      expect(await checkRateLimit(redisMock, '1.2.3.4', 2, 60)).toBe(true); // count=2 <= 2
+      expect(await checkRateLimit(redisMock, '1.2.3.4', 2, 60)).toBe(false); // count=3 > 2
+
+      const failingRedis = {
+        incr: vi.fn(async () => { throw new Error('Redis timeout'); }),
+      };
+      expect(await checkRateLimit(failingRedis, '1.2.3.4', 2, 60)).toBe(true);
     });
   });
 });

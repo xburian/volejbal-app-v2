@@ -6,7 +6,7 @@ import globals from 'globals';
 
 export default tseslint.config(
   // Global ignores
-  { ignores: ['dist/**', 'dist-api/**', 'node_modules/**'] },
+  { ignores: ['dist/**', 'dist-api/**', 'node_modules/**', '.stryker-tmp/**', 'reports/**', 'coverage/**'] },
 
   // Base JS recommended
   js.configs.recommended,

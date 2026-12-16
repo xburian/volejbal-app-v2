@@ -129,6 +129,7 @@ describe('EventDetail Component', () => {
 
     it('copies account number to clipboard when copy button is clicked', async () => {
       const user = userEvent.setup();
+      const writeTextSpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
       render(
         <EventDetail
           event={mockEvent}
@@ -147,14 +148,10 @@ describe('EventDetail Component', () => {
 
       await user.click(copyButton);
 
-      // After clicking, verify that writeText was called with the account number
+      // After clicking, verify that writeText was called with the account number and check icon appears
       await waitFor(() => {
-        expect(writeTextMock).toHaveBeenCalledWith('123456789/0100');
-      }, { timeout: 1000 }).catch(() => {
-        // If the mock wasn't called (due to jsdom limitations),
-        // at least verify the UI feedback works
-        const checkIcon = copyButton.querySelector('.lucide-check');
-        expect(checkIcon || writeTextMock).toBeTruthy();
+        expect(writeTextSpy).toHaveBeenCalledWith('123456789/0100');
+        expect(copyButton.querySelector('.lucide-check')).toBeInTheDocument();
       });
     });
 
