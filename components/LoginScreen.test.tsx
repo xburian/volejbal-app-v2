@@ -172,5 +172,26 @@ describe('LoginScreen - Photo Upload Feature', () => {
 
     expect(mockOnLogoutTeam).toHaveBeenCalled();
   });
+
+  it('gates user delete buttons behind the "Spravovat hráče" edit toggle', async () => {
+    const users: User[] = [{ id: '1', name: 'Alice' }];
+    vi.mocked(storage.getUsers).mockResolvedValue(users);
+    const user = userEvent.setup();
+
+    render(<LoginScreen onLogin={mockOnLogin} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Alice')).toBeInTheDocument();
+    });
+
+    // Delete button is hidden until edit mode is toggled
+    expect(screen.queryByTitle('Smazat uživatele')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('manage-users-toggle'));
+    expect(screen.getByTitle('Smazat uživatele')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('manage-users-toggle'));
+    expect(screen.queryByTitle('Smazat uživatele')).not.toBeInTheDocument();
+  });
 });
 

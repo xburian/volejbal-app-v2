@@ -255,4 +255,39 @@ describe('EventCard', () => {
       expect(screen.queryByTestId('min-players-badge')).not.toBeInTheDocument();
     });
   });
+
+  describe('Participant mini-avatars & hover delete', () => {
+    it('renders real participant initials (first 3 joined) and +N overflow instead of placeholder U', () => {
+      const fiveJoinedEvent: SportEvent = {
+        ...mockEvent,
+        participants: [
+          { userId: 'u1', name: 'Alice', status: 'joined', hasPaid: true },
+          { userId: 'u2', name: 'Bob', status: 'joined', hasPaid: true },
+          { userId: 'u3', name: 'Cyril', status: 'joined', hasPaid: false },
+          { userId: 'u4', name: 'Dana', status: 'joined', hasPaid: false },
+          { userId: 'u5', name: 'Eva', status: 'joined', hasPaid: false },
+        ],
+      };
+
+      render(
+        <EventCard event={fiveJoinedEvent} isSelected={false} onSelect={vi.fn()} onDelete={vi.fn()} />
+      );
+
+      expect(screen.getByText('A')).toBeInTheDocument();
+      expect(screen.getByText('B')).toBeInTheDocument();
+      expect(screen.getByText('C')).toBeInTheDocument();
+      expect(screen.queryByText('D')).not.toBeInTheDocument();
+      expect(screen.getByText('+2')).toBeInTheDocument();
+      expect(screen.getByText('5')).toBeInTheDocument();
+    });
+
+    it('gates delete button visibility on desktop hover/focus', () => {
+      render(
+        <EventCard event={mockEvent} isSelected={false} onSelect={vi.fn()} onDelete={vi.fn()} />
+      );
+      const deleteBtn = screen.getByTitle('Smazat událost');
+      expect(deleteBtn.className).toContain('md:opacity-0');
+      expect(deleteBtn.className).toContain('md:group-hover:opacity-100');
+    });
+  });
 });

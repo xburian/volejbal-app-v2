@@ -93,7 +93,7 @@ export const PlayerRadarChart: React.FC<PlayerRadarChartProps> = ({
                 key={idx}
                 points={gridPts}
                 fill="none"
-                stroke="#e2e8f0"
+                className="stroke-slate-200 dark:stroke-slate-700"
                 strokeWidth={idx === gridLevels.length - 1 ? '1.5' : '1'}
                 strokeDasharray={idx < gridLevels.length - 1 ? '2 2' : undefined}
               />
@@ -110,7 +110,7 @@ export const PlayerRadarChart: React.FC<PlayerRadarChartProps> = ({
                 y1={center}
                 x2={endCoords.x}
                 y2={endCoords.y}
-                stroke="#cbd5e1"
+                className="stroke-slate-300 dark:stroke-slate-700"
                 strokeWidth="1"
               />
             );
@@ -152,7 +152,7 @@ export const PlayerRadarChart: React.FC<PlayerRadarChartProps> = ({
                   y={labelCoord.y}
                   textAnchor="middle"
                   dominantBaseline="central"
-                  className="text-[11px] font-bold fill-slate-700 select-none pointer-events-none"
+                  className="text-[11px] font-bold fill-slate-700 dark:fill-slate-200 select-none pointer-events-none"
                 >
                   {stat.shortLabel}
                 </text>
@@ -161,7 +161,7 @@ export const PlayerRadarChart: React.FC<PlayerRadarChartProps> = ({
                   y={labelCoord.y + 12}
                   textAnchor="middle"
                   dominantBaseline="central"
-                  className="text-[10px] font-extrabold fill-blue-600 select-none pointer-events-none"
+                  className="text-[10px] font-extrabold fill-blue-600 dark:fill-blue-400 select-none pointer-events-none"
                 >
                   {score}
                 </text>
@@ -178,13 +178,13 @@ export const PlayerRadarChart: React.FC<PlayerRadarChartProps> = ({
           return (
             <div
               key={stat.key}
-              className="flex flex-col items-center p-2 rounded-xl bg-slate-50 border border-slate-200/80 hover:bg-white hover:shadow-xs transition-all"
+              className="flex flex-col items-center p-2 rounded-xl bg-white/75 dark:bg-slate-800/70 border border-slate-200/80 dark:border-white/10 hover:shadow-xs transition-all"
               title={stat.description}
             >
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                 {stat.label}
               </span>
-              <span className="text-base font-extrabold text-slate-800 mt-0.5">
+              <span className="text-base font-extrabold text-slate-800 dark:text-slate-100 mt-0.5">
                 {val}
               </span>
             </div>

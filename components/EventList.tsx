@@ -48,17 +48,17 @@ export const EventList: React.FC<EventListProps> = ({
 
   return (
     <div>
-      <div className="flex items-center justify-between pt-4 pb-2 px-4">
+      <div className="flex items-center justify-between pt-4 pb-2 px-1">
         <div className="flex flex-col">
-          <h3 className="font-semibold text-slate-700 flex items-center gap-2">
+          <h3 className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
             {isUpcomingMode ? (
               <>
-                <ListFilter size={18} className="text-blue-500" />
+                <ListFilter size={18} className="text-blue-500 dark:text-blue-400" />
                 Nadcházející
               </>
             ) : (
               <>
-                <CalendarIcon size={18} className="text-blue-500" />
+                <CalendarIcon size={18} className="text-blue-500 dark:text-blue-400" />
                 {format(selectedDate, 'd. MMMM', { locale: cs })}
               </>
             )}
@@ -66,8 +66,9 @@ export const EventList: React.FC<EventListProps> = ({
 
           {!isUpcomingMode && (
             <button
+              type="button"
               onClick={onShowUpcoming}
-              className="text-xs text-slate-500 hover:text-blue-600 flex items-center gap-1 mt-1 font-medium transition-colors"
+              className="text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 flex items-center gap-1 mt-1 font-medium transition-colors cursor-pointer"
             >
               <ArrowLeft size={12} />
               Zobrazit nadcházející
@@ -77,8 +78,9 @@ export const EventList: React.FC<EventListProps> = ({
 
         {showAddButton && (
           <button
+            type="button"
             onClick={onCreateEvent}
-            className="text-sm text-blue-600 hover:text-blue-800 font-medium flex items-center gap-1 bg-blue-50 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition-colors"
+            className="text-sm text-blue-600 dark:text-blue-300 hover:text-blue-800 dark:hover:text-blue-200 font-semibold flex items-center gap-1 glass-pill-control px-3 py-1.5 rounded-full hover:bg-white/80 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
           >
             <Plus size={16} /> Přidat
           </button>
@@ -87,26 +89,31 @@ export const EventList: React.FC<EventListProps> = ({
 
       {/* Sport Filter Pills */}
       {sportConfigs.length > 0 && onSportFilterChange && (
-        <div className="flex items-center gap-1.5 mb-3 px-4 overflow-x-auto custom-scrollbar py-0.5" data-testid="sport-filter">
+        <div
+          className="flex items-center gap-1.5 mb-3 px-1 overflow-x-auto scrollbar-none py-0.5"
+          data-testid="sport-filter"
+        >
           <button
+            type="button"
             onClick={() => onSportFilterChange(null)}
             className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all border shrink-0 cursor-pointer ${
               sportFilter === null
                 ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+                : 'glass-pill-control text-slate-600 dark:text-slate-300 hover:border-blue-300 dark:hover:border-blue-500/50'
             }`}
           >
             Vše
           </button>
           {sportConfigs.map(config => (
             <button
+              type="button"
               key={config.type}
               onClick={() => onSportFilterChange(sportFilter === config.type ? null : config.type)}
               data-testid={`sport-filter-${config.type}`}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all border flex items-center gap-1.5 shrink-0 cursor-pointer ${
                 sportFilter === config.type
                   ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                  : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+                  : 'glass-pill-control text-slate-600 dark:text-slate-300 hover:border-blue-300 dark:hover:border-blue-500/50'
               }`}
             >
               <span>{SPORT_EMOJI[config.type] ?? '🏅'}</span>
@@ -116,9 +123,9 @@ export const EventList: React.FC<EventListProps> = ({
         </div>
       )}
 
-      <div className="bg-white md:bg-transparent border-t border-b border-slate-100 md:border-0 divide-y divide-slate-100 md:divide-y-0 md:space-y-3 pb-24 sm:pb-8">
+      <div className="space-y-2.5 pb-24 sm:pb-6">
         {filteredEvents.length === 0 ? (
-          <div className="text-center py-12 px-4 text-slate-400 bg-white md:border-2 md:border-dashed md:border-slate-100 md:rounded-xl">
+          <div className="text-center py-10 px-4 text-slate-400 dark:text-slate-500 bg-white/75 dark:bg-slate-800/50 border-2 border-dashed border-slate-200/80 dark:border-white/10 rounded-2xl">
             <p className="text-sm">
               {sportFilter
                 ? 'Žádné události pro vybraný sport.'
@@ -127,8 +134,9 @@ export const EventList: React.FC<EventListProps> = ({
                   : 'Žádné události pro tento den.'}
             </p>
             <button
+              type="button"
               onClick={onCreateEvent}
-              className="mt-2 text-blue-600 text-sm hover:underline font-medium"
+              className="mt-2 text-blue-600 dark:text-blue-400 text-sm hover:underline font-medium cursor-pointer"
             >
               Vytvořit novou
             </button>
@@ -150,4 +158,3 @@ export const EventList: React.FC<EventListProps> = ({
     </div>
   );
 };
-

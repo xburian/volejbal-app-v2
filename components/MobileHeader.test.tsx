@@ -61,10 +61,10 @@ describe('MobileHeader', () => {
     expect(screen.getByTestId('mobile-title')).toHaveTextContent('Volejbal Pondělí');
   });
 
-  it('shows back button and "Statistiky" on stats view', () => {
+  it('shows back button and "Seznam změn" on changelog view', () => {
     render(
       <MobileHeader
-        mobileView="stats"
+        mobileView="changelog"
         currentUser={mockUser}
         selectedEvent={undefined}
         onBack={vi.fn()}
@@ -72,7 +72,41 @@ describe('MobileHeader', () => {
       />
     );
     expect(screen.getByTestId('mobile-back')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-title')).toHaveTextContent('Seznam změn');
+  });
+
+  it('omits redundant back button on top-level stats and profile peer tabs', () => {
+    const { rerender } = render(
+      <MobileHeader
+        mobileView="stats"
+        currentUser={mockUser}
+        selectedEvent={undefined}
+        onBack={vi.fn()}
+        onLogout={vi.fn()}
+        onOpenMenu={vi.fn()}
+        onRefresh={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId('mobile-back')).not.toBeInTheDocument();
     expect(screen.getByTestId('mobile-title')).toHaveTextContent('Statistiky');
+    expect(screen.getByTestId('mobile-user-menu').className).toContain('min-w-[44px]');
+    expect(screen.getByTestId('mobile-user-menu').className).toContain('min-h-[44px]');
+
+    rerender(
+      <MobileHeader
+        mobileView="profile"
+        currentUser={mockUser}
+        selectedEvent={undefined}
+        onBack={vi.fn()}
+        onLogout={vi.fn()}
+        onOpenMenu={vi.fn()}
+        onRefresh={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId('mobile-back')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mobile-title')).toHaveTextContent('Můj profil');
+    expect(screen.getByTestId('mobile-user-menu').className).toContain('min-w-[44px]');
+    expect(screen.getByTestId('mobile-refresh').className).toContain('min-w-[44px]');
   });
 
   it('calls onBack when back button is clicked', async () => {
@@ -136,7 +170,7 @@ describe('MobileHeader', () => {
     expect(onOpenMenu).toHaveBeenCalled();
   });
 
-  it('includes safe-area-inset-top padding and >=44px touch targets', () => {
+  it('includes safe-area-inset-top padding, glass-chrome surface, and >=44px touch targets', () => {
     const { container } = render(
       <MobileHeader
         mobileView="calendar"
@@ -151,10 +185,11 @@ describe('MobileHeader', () => {
     );
     const header = container.querySelector('header');
     expect(header?.className).toContain('pt-[env(safe-area-inset-top,0px)]');
+    expect(header?.className).toContain('glass-chrome');
 
     const refreshBtn = screen.getByTestId('mobile-refresh');
-    expect(refreshBtn.className).toContain('w-11');
-    expect(refreshBtn.className).toContain('h-11');
+    expect(refreshBtn.className).toContain('min-w-[44px]');
+    expect(refreshBtn.className).toContain('min-h-[44px]');
 
     const userMenuBtn = screen.getByTestId('mobile-user-menu');
     expect(userMenuBtn.className).toContain('min-w-[44px]');
@@ -177,9 +212,7 @@ describe('MobileHeader', () => {
     expect(backBtn.className).toContain('min-h-[44px]');
 
     const refreshBtn = screen.getByTestId('mobile-refresh-detail');
-    expect(refreshBtn.className).toContain('w-11');
-    expect(refreshBtn.className).toContain('h-11');
+    expect(refreshBtn.className).toContain('min-w-[44px]');
+    expect(refreshBtn.className).toContain('min-h-[44px]');
   });
 });
-
-
