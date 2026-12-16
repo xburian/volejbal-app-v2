@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { SportEvent, User, BankAccount, SportConfig, SPORT_EMOJI, resolveSportConfig } from '@/types.ts';
 import { convertToCZIBAN } from '@/utils/iban.ts';
 import { Loader2, ChevronDown, AlertTriangle } from 'lucide-react';
@@ -42,7 +43,7 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   onUpdate,
   onDelete,
 }) => {
-  // ── Cost, location & time editing state (small enough to stay inline) ──
+  // ── Cost, location & time editing state ──
   const [isEditingCost, setIsEditingCost] = useState(false);
   const [tempTotalCost, setTempTotalCost] = useState(String(event.totalCost));
   const [isEditingLocation, setIsEditingLocation] = useState(false);
@@ -70,13 +71,10 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   );
 
   // ── Derived participant data ──
-  const sortedParticipants = useMemo(
-    () => {
-      const safe = Array.isArray(event.participants) ? event.participants : [];
-      return [...safe].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', 'cs'));
-    },
-    [event.participants],
-  );
+  const sortedParticipants = useMemo(() => {
+    const safe = Array.isArray(event.participants) ? event.participants : [];
+    return [...safe].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', 'cs'));
+  }, [event.participants]);
   const joinedParticipants = sortedParticipants.filter(p => p.status === 'joined');
   const waitlistedParticipants = sortedParticipants.filter(p => p.status === 'waitlist');
   const countJoined = joinedParticipants.length;
@@ -219,7 +217,6 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
-    // Don't trigger swipe if touch originated in horizontally scrollable regions or form inputs
     if (target?.closest('.overflow-x-auto, input, select, textarea, [data-no-swipe]')) {
       touchStartX.current = 0;
       return;
@@ -240,14 +237,11 @@ export const EventDetail: React.FC<EventDetailProps> = ({
 
     touchStartX.current = 0;
 
-    // Must be predominantly horizontal gesture: min 45px, dx > 1.5 * dy, within 600ms
     if (Math.abs(deltaX) >= 45 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5 && elapsed < 600) {
       const currentIndex = TABS.indexOf(activeTab);
       if (deltaX < 0 && currentIndex < TABS.length - 1) {
-        // Swipe left -> advance to next tab (moves right)
         handleTabChange(TABS[currentIndex + 1]);
       } else if (deltaX > 0 && currentIndex > 0) {
-        // Swipe right -> retreat to previous tab (moves left)
         handleTabChange(TABS[currentIndex - 1]);
       }
     }
@@ -303,28 +297,30 @@ export const EventDetail: React.FC<EventDetailProps> = ({
 
   const tabAnimationClass = tabDirection === 'right' ? 'animate-tab-slide-in-right' : 'animate-tab-slide-in-left';
 
+  // IMPORTANT: On mobile (< md), this outer container intentionally avoids transform & backdrop-filter
+  // so that EventBottomActionDock's `position: fixed` always anchors cleanly to the viewport.
   return (
-    <div className="bg-white md:rounded-2xl shadow-none md:shadow-lg border-0 md:border md:border-slate-200 md:overflow-hidden flex flex-col md:h-full relative pb-28 md:pb-0">
+    <div className="bg-transparent md:glass-surface-elevated md:rounded-3xl border-0 md:overflow-hidden flex flex-col md:h-full relative pb-28 md:pb-0">
       {participants.isLoading && (
-        <div className="absolute inset-0 bg-white/50 backdrop-blur-sm z-50 flex items-center justify-center">
-          <Loader2 className="animate-spin text-blue-600" />
+        <div className="absolute inset-0 bg-white/50 dark:bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center">
+          <Loader2 className="animate-spin text-blue-600 dark:text-blue-400" />
         </div>
       )}
 
       {/* Mobile Sticky Segmented Control (pinned under MobileHeader) */}
       <div
-        className="md:hidden sticky top-[calc(56px+env(safe-area-inset-top,0px))] z-20 bg-white/95 backdrop-blur-md px-4 pt-2.5 pb-2 border-b border-slate-200/80 shadow-xs"
+        className="md:hidden sticky top-[calc(56px+env(safe-area-inset-top,0px))] z-20 glass-chrome px-4 pt-2.5 pb-2 border-b"
         data-testid="event-detail-mobile-tabs"
       >
-        <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200/80">
+        <div className="glass-pill-control p-1 rounded-2xl flex items-center gap-1">
           <button
             type="button"
             data-testid="tab-roster"
             onClick={() => handleTabChange('roster')}
-            className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all duration-200 text-center cursor-pointer active:scale-95 ${
+            className={`flex-1 py-2 px-2 min-h-[38px] text-xs font-bold rounded-xl transition-all duration-200 text-center cursor-pointer active:scale-95 ${
               activeTab === 'roster'
-                ? 'bg-white text-slate-800 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
             }`}
           >
             Účastníci ({countJoined})
@@ -333,10 +329,10 @@ export const EventDetail: React.FC<EventDetailProps> = ({
             type="button"
             data-testid="tab-game"
             onClick={() => handleTabChange('game')}
-            className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all duration-200 text-center cursor-pointer active:scale-95 ${
+            className={`flex-1 py-2 px-2 min-h-[38px] text-xs font-bold rounded-xl transition-all duration-200 text-center cursor-pointer active:scale-95 ${
               activeTab === 'game'
-                ? 'bg-white text-slate-800 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
             }`}
           >
             Týmy & Skóre
@@ -345,10 +341,10 @@ export const EventDetail: React.FC<EventDetailProps> = ({
             type="button"
             data-testid="tab-payment"
             onClick={() => handleTabChange('payment')}
-            className={`flex-1 py-2 px-2 text-xs font-bold rounded-lg transition-all duration-200 text-center cursor-pointer active:scale-95 ${
+            className={`flex-1 py-2 px-2 min-h-[38px] text-xs font-bold rounded-xl transition-all duration-200 text-center cursor-pointer active:scale-95 ${
               activeTab === 'payment'
-                ? 'bg-white text-slate-800 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
             }`}
           >
             Platba ({costPerPerson} Kč)
@@ -357,23 +353,34 @@ export const EventDetail: React.FC<EventDetailProps> = ({
       </div>
 
       {/* Mobile Collapsible Header Accordion Banner */}
-      <div className="md:hidden border-b border-slate-200/70 bg-white" data-testid="event-detail-mobile-collapsible-header">
+      <div
+        className="md:hidden border-b border-slate-200/70 dark:border-white/10 bg-white/80 dark:bg-slate-900/70"
+        data-testid="event-detail-mobile-collapsible-header"
+      >
         <button
           type="button"
           onClick={() => setIsHeaderExpanded(prev => !prev)}
           data-testid="event-detail-header-toggle"
           aria-expanded={isHeaderExpanded}
-          className="w-full flex items-center justify-between px-4 py-2.5 bg-slate-50/90 hover:bg-slate-100/80 active:bg-slate-100 transition-colors text-left cursor-pointer"
+          className="w-full min-h-[44px] flex items-center justify-between px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/50 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors text-left cursor-pointer"
         >
           <div className="flex items-center gap-2 min-w-0 pr-2">
-            <span className="text-sm shrink-0">{sportConfig?.type ? (SPORT_EMOJI[sportConfig.type] ?? '🏐') : '🏐'}</span>
-            <span data-testid="mobile-header-summary" className="text-xs text-slate-700 font-semibold truncate">
+            <span className="text-sm shrink-0">
+              {sportConfig?.type ? (SPORT_EMOJI[sportConfig.type] ?? '🏐') : '🏐'}
+            </span>
+            <span
+              data-testid="mobile-header-summary"
+              className="text-xs text-slate-700 dark:text-slate-200 font-semibold truncate"
+            >
               {`${formattedDate} • ${event.time} • ${event.location} • ${costPerPerson} Kč/os.`}
             </span>
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-bold text-blue-600 shrink-0 ml-1">
+          <div className="flex items-center gap-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 shrink-0 ml-1">
             <span>{isHeaderExpanded ? 'Méně' : 'Info'}</span>
-            <ChevronDown size={14} className={`transform transition-transform duration-200 ${isHeaderExpanded ? 'rotate-180' : ''}`} />
+            <ChevronDown
+              size={14}
+              className={`transform transition-transform duration-200 ${isHeaderExpanded ? 'rotate-180' : ''}`}
+            />
           </div>
         </button>
       </div>
@@ -424,16 +431,16 @@ export const EventDetail: React.FC<EventDetailProps> = ({
           <div
             data-testid="min-players-warning-banner"
             role="status"
-            className="mb-4 sm:mb-6 p-3.5 sm:p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3 text-amber-900"
+            className="mb-4 sm:mb-6 p-3.5 sm:p-4 bg-amber-50/90 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-700/50 rounded-2xl flex items-start gap-3 text-amber-900 dark:text-amber-100"
           >
-            <div className="bg-amber-100 text-amber-700 p-1.5 rounded-lg shrink-0 mt-0.5">
+            <div className="bg-amber-100 dark:bg-amber-900/70 text-amber-700 dark:text-amber-300 p-1.5 rounded-lg shrink-0 mt-0.5">
               <AlertTriangle size={18} />
             </div>
             <div className="min-w-0">
               <p className="font-bold text-sm">
                 Nedostatek hráčů (přihlášeno {countJoined} z min. {minPlayers})
               </p>
-              <p className="text-xs text-amber-800 mt-0.5">
+              <p className="text-xs text-amber-800 dark:text-amber-200/90 mt-0.5">
                 Do minimálního počtu hráčů pro hru chybí ještě {missingForMin}{' '}
                 {missingForMin === 1 ? 'hráč' : missingForMin < 5 ? 'hráči' : 'hráčů'}.
               </p>
@@ -546,15 +553,25 @@ export const EventDetail: React.FC<EventDetailProps> = ({
         onGoToPayment={handleGoToPayment}
       />
 
-      {/* Public Player Profile Modal */}
-      {inspectingUser && inspectingGamification && (
-        <PublicPlayerModal
-          user={inspectingUser}
-          gamification={inspectingGamification}
-          onClose={() => setInspectingUserId(null)}
-        />
-      )}
+      {/* Public Player Profile Modal portaled to document.body */}
+      {inspectingUser &&
+        inspectingGamification &&
+        (typeof document !== 'undefined' ? (
+          createPortal(
+            <PublicPlayerModal
+              user={inspectingUser}
+              gamification={inspectingGamification}
+              onClose={() => setInspectingUserId(null)}
+            />,
+            document.body
+          )
+        ) : (
+          <PublicPlayerModal
+            user={inspectingUser}
+            gamification={inspectingGamification}
+            onClose={() => setInspectingUserId(null)}
+          />
+        ))}
     </div>
   );
 };
-

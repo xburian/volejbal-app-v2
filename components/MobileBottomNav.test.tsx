@@ -26,16 +26,18 @@ describe('MobileBottomNav', () => {
     expect(screen.getByText('Můj profil')).toBeInTheDocument();
   });
 
-  it('highlights calendar tab when activeView is calendar', () => {
+  it('highlights calendar tab with frosted active pill when activeView is calendar', () => {
     render(<MobileBottomNav {...baseProps} activeView="calendar" />);
+    expect(screen.getByTestId('nav-calendar').className).toContain('glass-pill-active');
     expect(screen.getByTestId('nav-calendar').className).toContain('text-blue-600');
-    expect(screen.getByTestId('nav-stats').className).not.toContain('text-blue-600');
+    expect(screen.getByTestId('nav-stats').className).not.toContain('glass-pill-active');
   });
 
   it('highlights stats tab when activeView is stats', () => {
     render(<MobileBottomNav {...baseProps} activeView="stats" />);
+    expect(screen.getByTestId('nav-stats').className).toContain('glass-pill-active');
     expect(screen.getByTestId('nav-stats').className).toContain('text-blue-600');
-    expect(screen.getByTestId('nav-calendar').className).not.toContain('text-blue-600');
+    expect(screen.getByTestId('nav-calendar').className).not.toContain('glass-pill-active');
   });
 
   it('calls onNavigate("calendar") when calendar tab is clicked', async () => {
@@ -62,7 +64,7 @@ describe('MobileBottomNav', () => {
     expect(onNavigate).toHaveBeenCalledWith('profile');
   });
 
-  it('calls onCreateEvent when FAB button is clicked', async () => {
+  it('calls onCreateEvent when detached orb button is clicked', async () => {
     const onCreateEvent = vi.fn();
     const user = userEvent.setup();
     render(<MobileBottomNav {...baseProps} onCreateEvent={onCreateEvent} />);
@@ -83,4 +85,3 @@ describe('MobileBottomNav', () => {
     });
   });
 });
-

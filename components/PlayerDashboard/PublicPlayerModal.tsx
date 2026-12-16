@@ -2,6 +2,7 @@ import React from 'react';
 import { User, PlayerGamificationState, PLAYER_POSITIONS } from '../../types';
 import { RANK_TIERS } from '../../services/gamificationEngine';
 import { X, Sparkles, Flame, Award, Heart, Calendar } from 'lucide-react';
+import { useOverlayKeybindings } from '../../hooks/useOverlayKeybindings';
 
 interface PublicPlayerModalProps {
   user: User;
@@ -14,13 +15,16 @@ export const PublicPlayerModal: React.FC<PublicPlayerModalProps> = ({
   gamification,
   onClose,
 }) => {
+  useOverlayKeybindings(true, onClose);
+
   const tierConfig = RANK_TIERS[gamification.rankTier] || RANK_TIERS.bronze;
-  const positionConfig = PLAYER_POSITIONS.find(p => p.type === user.preferredPosition) || PLAYER_POSITIONS[0];
+  const positionConfig =
+    PLAYER_POSITIONS.find(p => p.type === user.preferredPosition) || PLAYER_POSITIONS[0];
 
   return (
     <div
       data-testid="public-player-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
       onClick={onClose}
     >
       <div
@@ -29,8 +33,9 @@ export const PublicPlayerModal: React.FC<PublicPlayerModalProps> = ({
       >
         {/* Close Button */}
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition-all cursor-pointer"
+          className="absolute top-4 right-4 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition-all cursor-pointer"
           title="Zavřít"
         >
           <X size={18} />
@@ -72,9 +77,7 @@ export const PublicPlayerModal: React.FC<PublicPlayerModalProps> = ({
             </div>
           </div>
 
-          <h3 className="text-2xl font-black tracking-tight text-white mt-1">
-            {user.name}
-          </h3>
+          <h3 className="text-2xl font-black tracking-tight text-white mt-1">{user.name}</h3>
 
           <div className="flex items-center gap-1.5 text-sm font-bold text-amber-300 mt-0.5">
             <Sparkles size={14} className="text-amber-400" />
@@ -87,25 +90,27 @@ export const PublicPlayerModal: React.FC<PublicPlayerModalProps> = ({
 
           {/* Key Prestige Tiles */}
           <div className="grid grid-cols-2 gap-2.5 w-full mt-5">
-            {/* Streak */}
             <div className="p-3 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center text-center">
               <div className="flex items-center gap-1 text-orange-400 text-xs font-bold mb-0.5">
                 <Flame size={14} />
                 <span>Série</span>
               </div>
               <span className="text-lg font-black text-white">
-                {gamification.currentAttendanceStreak} {gamification.currentAttendanceStreak === 1 ? 'zápas' : 'zápasů'}
+                {gamification.currentAttendanceStreak}{' '}
+                {gamification.currentAttendanceStreak === 1 ? 'zápas' : 'zápasů'}
               </span>
             </div>
 
-            {/* Total Events */}
             <div className="p-3 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center text-center">
               <div className="flex items-center gap-1 text-blue-400 text-xs font-bold mb-0.5">
                 <Calendar size={14} />
                 <span>Odehráno</span>
               </div>
               <span className="text-lg font-black text-white">
-                {gamification.attributes.endurance > 50 ? Math.round(((gamification.attributes.endurance - 50) / 49) * 25) : 0}+ akcí
+                {gamification.attributes.endurance > 50
+                  ? Math.round(((gamification.attributes.endurance - 50) / 49) * 25)
+                  : 0}
+                + akcí
               </span>
             </div>
           </div>

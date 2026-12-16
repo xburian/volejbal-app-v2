@@ -7,6 +7,7 @@ import { PlayerRadarChart } from './PlayerRadarChart';
 import { PlayerQuestsCard } from './PlayerQuestsCard';
 import { PlayerBadgesShowcase } from './PlayerBadgesShowcase';
 import { Settings, X, Save, Sparkles, Loader2 } from 'lucide-react';
+import { useOverlayKeybindings } from '../../hooks/useOverlayKeybindings';
 
 interface PlayerDashboardProps {
   currentUser: User;
@@ -26,19 +27,21 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
   onClose,
 }) => {
   const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [selectedPosition, setSelectedPosition] = useState<PlayerPosition>(currentUser.preferredPosition || 'allrounder');
+  const [selectedPosition, setSelectedPosition] = useState<PlayerPosition>(
+    currentUser.preferredPosition || 'allrounder'
+  );
   const [mottoText, setMottoText] = useState(currentUser.playerMotto || '');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const mottoInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync state and auto-focus motto input when editing opens
+  useOverlayKeybindings(isEditingProfile, () => setIsEditingProfile(false));
+
   useEffect(() => {
     if (isEditingProfile) {
       setSelectedPosition(currentUser.preferredPosition || 'allrounder');
       setMottoText(currentUser.playerMotto || '');
       setSaveError(null);
-      // Ensure focus on motto input without needing to scroll
       const timer = setTimeout(() => {
         mottoInputRef.current?.focus();
       }, 50);
@@ -46,7 +49,6 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
     }
   }, [isEditingProfile, currentUser.preferredPosition, currentUser.playerMotto]);
 
-  // Compute live gamification state
   const allUserIds = useMemo(() => allUsers.map(u => u.id), [allUsers]);
   const gamification = useMemo(() => {
     return computePlayerGamification(events, currentUser.id, currentUser, allUserIds);
@@ -71,14 +73,14 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
   };
 
   return (
-    <div data-testid="player-dashboard" className="space-y-6 pb-20 max-w-4xl mx-auto">
+    <div data-testid="player-dashboard" className="space-y-6 pb-20 max-w-5xl mx-auto">
       {/* Top Header with Quick Settings Link */}
       <div className="flex items-center justify-between">
         <div className="hidden md:block">
-          <h1 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
             Můj hráčský profil
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             Tvoje statistiky, herní karta a postup v partě
           </p>
         </div>
@@ -86,8 +88,9 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
         <div className="flex items-center gap-2 ml-auto">
           {onClose && (
             <button
+              type="button"
               onClick={onClose}
-              className="hidden md:flex p-1.5 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 shadow-2xs text-xs active:scale-95 transition-all cursor-pointer"
+              className="hidden md:flex min-w-[36px] min-h-[36px] items-center justify-center p-1.5 rounded-xl glass-pill-control text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs active:scale-95 transition-all cursor-pointer"
               title="Zavřít profil"
               data-testid="player-dashboard-close"
             >
@@ -95,8 +98,9 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
             </button>
           )}
           <button
+            type="button"
             onClick={onOpenSettings}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 shadow-2xs font-semibold text-xs active:scale-95 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] rounded-xl glass-pill-control text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white font-semibold text-xs active:scale-95 transition-all cursor-pointer"
             title="Nastavení účtu a aplikace"
           >
             <Settings size={15} />
@@ -115,14 +119,14 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
       {/* 2. Grid: Radar Chart + Quests */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: 5-Attribute Radar Chart */}
-        <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200/90 p-5 shadow-xs flex flex-col items-center">
+        <div className="lg:col-span-6 glass-surface rounded-3xl p-5 flex flex-col items-center">
           <div className="w-full flex items-center justify-between mb-2">
             <div>
-              <h3 className="font-extrabold text-slate-800 text-base flex items-center gap-2">
-                <Sparkles size={18} className="text-blue-600" />
+              <h3 className="font-extrabold text-slate-800 dark:text-slate-100 text-base flex items-center gap-2">
+                <Sparkles size={18} className="text-blue-600 dark:text-blue-400" />
                 Herní atributy
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Soukromá analýza výkonnosti (škála 50–99)
               </p>
             </div>
@@ -143,130 +147,130 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
       <PlayerBadgesShowcase userBadges={[]} />
 
       {/* Profile Edit Modal / Bottom Sheet rendered via Portal directly to body */}
-      {isEditingProfile && (typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              data-testid="profile-edit-modal-backdrop"
-              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setIsEditingProfile(false);
-              }}
-            >
+      {isEditingProfile &&
+        (typeof document !== 'undefined'
+          ? createPortal(
               <div
-                data-testid="profile-edit-modal"
-                className="bg-white w-full sm:max-w-md rounded-t-[32px] sm:rounded-3xl p-6 shadow-2xl border-t sm:border border-slate-200 max-h-[90dvh] overflow-y-auto animate-slide-in-up sm:animate-scale-up pb-[calc(env(safe-area-inset-bottom,0px)+24px)] sm:pb-6"
+                data-testid="profile-edit-modal-backdrop"
+                className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+                onClick={e => {
+                  if (e.target === e.currentTarget) setIsEditingProfile(false);
+                }}
               >
-                {/* Mobile drag handle */}
-                <div className="w-12 h-1.5 bg-slate-300 rounded-full mx-auto mb-4 sm:hidden shrink-0" />
+                <div
+                  data-testid="profile-edit-modal"
+                  className="glass-surface-elevated w-full sm:max-w-md rounded-t-[32px] sm:rounded-3xl p-6 max-h-[90dvh] overflow-y-auto animate-slide-in-up sm:animate-scale-up pb-[calc(env(safe-area-inset-bottom,0px)+24px)] sm:pb-6"
+                >
+                  {/* Mobile drag handle */}
+                  <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-600 rounded-full mx-auto mb-4 sm:hidden shrink-0" />
 
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-black text-lg text-slate-800">
-                    Upravit hráčskou identitu
-                  </h3>
-                  <button
-                    type="button"
-                    data-testid="close-profile-modal-btn"
-                    onClick={() => setIsEditingProfile(false)}
-                    className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 rounded-full text-slate-400 hover:text-slate-600 flex items-center justify-center cursor-pointer active:bg-slate-100 transition-colors"
-                    aria-label="Zavřít"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-
-                {saveError && (
-                  <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                    {saveError}
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="font-black text-lg text-slate-800 dark:text-slate-100">
+                      Upravit hráčskou identitu
+                    </h3>
+                    <button
+                      type="button"
+                      data-testid="close-profile-modal-btn"
+                      onClick={() => setIsEditingProfile(false)}
+                      className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer active:bg-slate-100 dark:active:bg-slate-800 transition-colors"
+                      aria-label="Zavřít"
+                    >
+                      <X size={20} />
+                    </button>
                   </div>
-                )}
 
-                {/* 1. Motto Input (FIRST, immediately visible without scrolling) */}
-                <div className="mb-5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                    Osobní volejbalové motto
-                  </label>
-                  <input
-                    ref={mottoInputRef}
-                    type="text"
-                    data-testid="player-motto-input"
-                    value={mottoText}
-                    onChange={e => setMottoText(e.target.value)}
-                    maxLength={60}
-                    placeholder="např. Příjem je základ všeho! 🏐"
-                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    autoFocus
-                  />
-                  <span className="text-[10px] text-slate-400 mt-1 block text-right">
-                    {mottoText.length} / 60 znaků
-                  </span>
-                </div>
+                  {saveError && (
+                    <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-700/50 text-xs text-red-700 dark:text-red-300 font-medium">
+                      {saveError}
+                    </div>
+                  )}
 
-                {/* 2. Position Picker */}
-                <div className="mb-6">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                    Preferovaná herní pozice
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {PLAYER_POSITIONS.map(pos => {
-                      const isSelected = selectedPosition === pos.type;
-                      return (
-                        <button
-                          key={pos.type}
-                          type="button"
-                          onClick={() => setSelectedPosition(pos.type)}
-                          className={`flex items-center gap-2 p-2.5 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer ${
-                            isSelected
-                              ? 'bg-blue-50 border-blue-500 text-blue-700 shadow-xs'
-                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span className="text-base">{pos.icon}</span>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate">{pos.label}</div>
-                            <div className="text-[10px] text-slate-400 font-mono font-normal">
-                              {pos.shortLabel}
+                  {/* 1. Motto Input */}
+                  <div className="mb-5">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                      Osobní volejbalové motto
+                    </label>
+                    <input
+                      ref={mottoInputRef}
+                      type="text"
+                      data-testid="player-motto-input"
+                      value={mottoText}
+                      onChange={e => setMottoText(e.target.value)}
+                      maxLength={60}
+                      placeholder="např. Příjem je základ všeho! 🏐"
+                      className="w-full px-3.5 py-3 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      autoFocus
+                    />
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 block text-right">
+                      {mottoText.length} / 60 znaků
+                    </span>
+                  </div>
+
+                  {/* 2. Position Picker */}
+                  <div className="mb-6">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                      Preferovaná herní pozice
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {PLAYER_POSITIONS.map(pos => {
+                        const isSelected = selectedPosition === pos.type;
+                        return (
+                          <button
+                            key={pos.type}
+                            type="button"
+                            onClick={() => setSelectedPosition(pos.type)}
+                            className={`flex items-center gap-2 p-2.5 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-blue-50 dark:bg-blue-950/70 border-blue-500 text-blue-700 dark:text-blue-200 shadow-xs'
+                                : 'bg-slate-50/80 dark:bg-slate-800/70 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="text-base">{pos.icon}</span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate">{pos.label}</div>
+                              <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono font-normal">
+                                {pos.shortLabel}
+                              </div>
                             </div>
-                          </div>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/70 dark:border-white/10 sm:border-0 sm:pt-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingProfile(false)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all cursor-pointer flex items-center justify-center"
+                    >
+                      Zrušit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveProfile}
+                      disabled={isSaving}
+                      className="min-h-[44px] flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl glass-btn-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {isSaving ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin" />
+                          <span>Ukládám...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save size={16} />
+                          <span>Uložit profil</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
-
-                {/* Actions */}
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingProfile(false)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 active:scale-95 transition-all cursor-pointer flex items-center justify-center"
-                  >
-                    Zrušit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveProfile}
-                    disabled={isSaving}
-                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-bold shadow-md transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isSaving ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        <span>Ukládám...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Save size={16} />
-                        <span>Uložit profil</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )
-        : null
-      )}
+              </div>,
+              document.body
+            )
+          : null)}
     </div>
   );
 };

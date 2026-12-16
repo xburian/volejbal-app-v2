@@ -233,6 +233,11 @@ describe('Calendar Date Selection', () => {
       expect(screen.getAllByText('Sport Plánovač').length).toBeGreaterThan(0);
     }, { timeout: 5000 });
 
+    // Switch from default player profile view to Events/Calendar view
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('desktop-tab-events'));
+    });
+
     // Click on today's date in the calendar
     const todayDay = format(today, 'd');
     const calendarButtons = screen.getAllByRole('button');
@@ -315,9 +320,18 @@ describe('Calendar Date Selection', () => {
       fireEvent.click(screen.getByText('TestUser'));
     });
 
-    // Wait for main app to load and events to render
+    // Wait for main app to load
     await waitFor(() => {
       expect(screen.getAllByText('Sport Plánovač').length).toBeGreaterThan(0);
+    }, { timeout: 5000 });
+
+    // Switch from default player profile view to Events/Calendar view
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('desktop-tab-events'));
+    });
+
+    // Wait for events to render
+    await waitFor(() => {
       expect(screen.getAllByText('Večerní volejbal').length).toBeGreaterThan(0);
     }, { timeout: 5000 });
 
@@ -394,6 +408,11 @@ describe('Calendar Date Selection', () => {
       expect(screen.getAllByText('Sport Plánovač').length).toBeGreaterThan(0);
     }, { timeout: 5000 });
 
+    // Switch from default player profile view to Events/Calendar view
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('desktop-tab-events'));
+    });
+
     // First click on tomorrow to select the event
     const tomorrowDay = format(tomorrow, 'd');
     let calendarButtons = screen.getAllByRole('button');
@@ -456,6 +475,7 @@ describe('Auto-attend on event creation', () => {
     await waitFor(() => { expect(screen.getByText((user as any).name)).toBeInTheDocument(); }, { timeout: 5000 });
     await act(async () => { fireEvent.click(screen.getByText((user as any).name)); });
     await waitFor(() => { expect(screen.getAllByText('Sport Plánovač').length).toBeGreaterThan(0); }, { timeout: 5000 });
+    await act(async () => { fireEvent.click(screen.getByTestId('desktop-tab-events')); });
   };
 
   const openCreateModal = async () => {
@@ -592,11 +612,16 @@ describe('Desktop Navigation & Drawers', () => {
     await waitFor(() => { expect(screen.getByText('Jan')).toBeInTheDocument(); });
     await act(async () => { fireEvent.click(screen.getByText('Jan')); });
 
-    // After login, player dashboard should be shown immediately
+    // After login, player dashboard should be shown immediately in full-width workspace
     await waitFor(() => {
       expect(screen.getAllByTestId('player-dashboard').length).toBeGreaterThan(0);
       expect(screen.getByTestId('desktop-tab-profile').className).toContain('text-blue-600');
+      expect(screen.getByTestId('desktop-floating-nav')).toBeInTheDocument();
     });
+
+    // Returning to Zápasy restores sidebar and hides floating full-width nav
+    await act(async () => { fireEvent.click(screen.getByTestId('desktop-tab-events')); });
+    expect(screen.queryByTestId('desktop-floating-nav')).not.toBeInTheDocument();
   });
 });
 

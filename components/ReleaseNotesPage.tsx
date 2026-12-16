@@ -676,22 +676,25 @@ const versions: { version: string; date: string; title: string; changes: ChangeE
 
 export const ReleaseNotesPage: React.FC<ReleaseNotesPageProps> = ({ onClose }) => {
   return (
-    <div className="relative max-w-3xl mx-auto w-full">
+    <div className="relative max-w-4xl mx-auto w-full">
       {/* Header (desktop only; MobileHeader shows title + back on mobile) */}
       <div className="hidden md:flex items-center gap-3 mb-6">
         <button
+          type="button"
           onClick={onClose}
-          className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-lg transition-all"
+          className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white glass-pill-control rounded-xl transition-all cursor-pointer"
           title="Zavřít"
         >
           <ArrowLeft size={20} />
         </button>
         <div>
-          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Sparkles size={24} className="text-amber-500" />
             Seznam změn
           </h1>
-          <p className="text-sm text-slate-500 mt-0.5">Co je nového v Sport Plánovači</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Co je nového v Sport Plánovači
+          </p>
         </div>
       </div>
 
@@ -701,37 +704,41 @@ export const ReleaseNotesPage: React.FC<ReleaseNotesPageProps> = ({ onClose }) =
           <div key={release.version} className="relative">
             {/* Version badge */}
             <div className="flex items-center gap-3 mb-4">
-              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-bold ${
-                idx === 0
-                  ? 'bg-blue-100 text-blue-700'
-                  : 'bg-slate-100 text-slate-600'
-              }`}>
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-bold ${
+                  idx === 0
+                    ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
                 v{release.version}
               </span>
-              <span className="text-sm text-slate-400">{release.date}</span>
+              <span className="text-sm text-slate-400 dark:text-slate-500">{release.date}</span>
               {idx === 0 && (
-                <span className="text-[10px] uppercase tracking-wider font-bold text-green-600 bg-green-50 px-2 py-0.5 rounded-full">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-950/60 px-2 py-0.5 rounded-full">
                   Aktuální
                 </span>
               )}
             </div>
 
-            <h2 className="text-lg font-semibold text-slate-700 mb-3">{release.title}</h2>
+            <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100 mb-3">
+              {release.title}
+            </h2>
 
             <div className="space-y-4">
               {release.changes.map((section, sIdx) => (
-                <div
-                  key={sIdx}
-                  className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm"
-                >
-                  <h3 className="text-sm font-bold text-slate-700 flex items-center gap-2 mb-2">
-                    <span className="text-blue-600">{section.icon}</span>
+                <div key={sIdx} className="glass-surface rounded-2xl p-4">
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2 mb-2">
+                    <span className="text-blue-600 dark:text-blue-400">{section.icon}</span>
                     {section.title}
                   </h3>
                   <ul className="space-y-1.5">
                     {section.items.map((item, iIdx) => (
-                      <li key={iIdx} className="flex items-start gap-2 text-sm text-slate-600">
-                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
+                      <li
+                        key={iIdx}
+                        className="flex items-start gap-2 text-sm text-slate-600 dark:text-slate-300"
+                      >
+                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" />
                         {item}
                       </li>
                     ))}
@@ -742,14 +749,14 @@ export const ReleaseNotesPage: React.FC<ReleaseNotesPageProps> = ({ onClose }) =
 
             {/* Divider between versions */}
             {idx < versions.length - 1 && (
-              <div className="mt-8 border-t border-dashed border-slate-200" />
+              <div className="mt-8 border-t border-dashed border-slate-200 dark:border-white/10" />
             )}
           </div>
         ))}
       </div>
 
       {/* Footer */}
-      <div className="mt-8 text-center text-xs text-slate-400 pb-4">
+      <div className="mt-8 text-center text-xs text-slate-400 dark:text-slate-500 pb-4">
         Sport Plánovač — vytvořeno s ❤️ pro hráče
       </div>
     </div>

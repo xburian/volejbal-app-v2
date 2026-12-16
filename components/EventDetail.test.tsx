@@ -2005,4 +2005,66 @@ describe('EventDetail Component', () => {
       );
     });
   });
+
+  describe('Liquid Glass UX Enhancements', () => {
+    it('expands Multisport card holders list on tap', async () => {
+      const user = userEvent.setup();
+      const usersWithMultisport: User[] = [
+        { id: 'user1', name: 'Test User', hasMultisportCard: false },
+        { id: 'user2', name: 'Jan Novák', hasMultisportCard: true },
+      ];
+
+      render(
+        <EventDetail
+          event={mockEvent}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          allUsers={usersWithMultisport}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      const togglePill = screen.getByTestId('multisport-toggle-pill');
+      expect(togglePill).toHaveTextContent('1× Multisport');
+      expect(screen.queryByTestId('multisport-users-list')).not.toBeInTheDocument();
+
+      await user.click(togglePill);
+      expect(screen.getByTestId('multisport-users-list')).toHaveTextContent('Jan Novák');
+
+      await user.click(togglePill);
+      expect(screen.queryByTestId('multisport-users-list')).not.toBeInTheDocument();
+    });
+
+    it('portals PublicPlayerModal directly into document.body', async () => {
+      const user = userEvent.setup();
+      const allUsers: User[] = [
+        { id: 'user1', name: 'Test User' },
+        { id: 'user2', name: 'Jan Novák' },
+      ];
+
+      const { container } = render(
+        <EventDetail
+          event={mockEvent}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[mockEvent]}
+          allUsers={allUsers}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      await user.click(screen.getByTestId('participant-avatar-user2'));
+
+      const modal = screen.getByTestId('public-player-modal');
+      expect(modal).toBeInTheDocument();
+      // Portaled outside the EventDetail root container directly under document.body
+      expect(container).not.toContainElement(modal);
+      expect(document.body).toContainElement(modal);
+    });
+  });
 });
