@@ -77,7 +77,7 @@ vi.mock('@upstash/redis', () => {
       sadd = mockRedisInstance.sadd.bind(mockRedisInstance);
       srem = mockRedisInstance.srem.bind(mockRedisInstance);
       sismember = mockRedisInstance.sismember.bind(mockRedisInstance);
-      smembers = mockRedisInstance.smembers.bind(mockRedisInstance);
+      smembers = (...args: [string]) => mockRedisInstance.smembers(...args);
       scard = mockRedisInstance.scard.bind(mockRedisInstance);
       pipeline = mockRedisInstance.pipeline.bind(mockRedisInstance);
     },
@@ -296,5 +296,89 @@ describe('API /api/users handler', () => {
     await handler(updateReq, updateRes);
     expect(updateRes.getStatus()).toBe(403);
     expect(updateRes.getJson().error).toBe('Tento uživatel nepatří do vašeho týmu.');
+  });
+
+  it('handles 405, missing fields, 404 on PUT, and cascade delete of attendance and bank account', async () => {
+    const rMethod = createReqRes({ method: 'PATCH', token: team1Token });
+    await handler(rMethod.req, rMethod.res);
+    expect(rMethod.res.getStatus()).toBe(405);
+
+    const rEmptyPost = createReqRes({ method: 'POST', body: { name: '  ' }, token: team1Token });
+    await handler(rEmptyPost.req, rEmptyPost.res);
+    expect(rEmptyPost.res.getStatus()).toBe(400);
+
+    const rPutNoId = createReqRes({ method: 'PUT', body: { name: 'X' }, token: team1Token });
+    await handler(rPutNoId.req, rPutNoId.res);
+    expect(rPutNoId.res.getStatus()).toBe(400);
+
+    const rPutMissing = createReqRes({ method: 'PUT', body: { id: 'missing', name: 'X' }, token: team1Token });
+    await handler(rPutMissing.req, rPutMissing.res);
+    expect(rPutMissing.res.getStatus()).toBe(404);
+
+    const rDelNoId = createReqRes({ method: 'DELETE', token: team1Token });
+    await handler(rDelNoId.req, rDelNoId.res);
+    expect(rDelNoId.res.getStatus()).toBe(400);
+
+    // Cascade delete user with attendance, photo, and bank account
+    await mockRedisInstance.set('user:u-cas', JSON.stringify({ id: 'u-cas', name: 'Cascade' }));
+    await mockRedisInstance.sadd('team:team-1:users', 'u-cas');
+    await mockRedisInstance.set('photo:u-cas', 'data:image/png;base64,AA==');
+    await mockRedisInstance.set('attendance:evt1_u-cas', JSON.stringify({ eventId: 'evt1', userId: 'u-cas' }));
+    await mockRedisInstance.sadd('attendance:user:u-cas', 'evt1_u-cas');
+    await mockRedisInstance.sadd('attendance:event:evt1', 'evt1_u-cas');
+    await mockRedisInstance.set('bankaccount:user:u-cas', JSON.stringify({ id: 'ba1', userId: 'u-cas' }));
+    await mockRedisInstance.sadd('bankaccounts:users', 'u-cas');
+
+    const rDel = createReqRes({ method: 'DELETE', query: { id: 'u-cas' }, token: team1Token });
+    await handler(rDel.req, rDel.res);
+    expect(rDel.res.getStatus()).toBe(200);
+    expect(await mockRedisInstance.get('photo:u-cas')).toBeNull();
+    expect(await mockRedisInstance.get('attendance:evt1_u-cas')).toBeNull();
+    expect(await mockRedisInstance.smembers('attendance:event:evt1')).toEqual([]);
+    expect(await mockRedisInstance.get('bankaccount:user:u-cas')).toBeNull();
+  });
+
+  it('migrates legacy base64 photos on GET, sorts Czech names, filters by search, handles photoUrl on POST, duplicates, and 500 errors', async () => {
+    // POST with base64 photoUrl and external URL photoUrl, plus duplicate rejection
+    const rPost1 = createReqRes({ method: 'POST', body: { id: 'u-cenda', name: 'Čenda', photoUrl: 'data:image/png;base64,BBB' }, token: team1Token });
+    await handler(rPost1.req, rPost1.res);
+    expect(rPost1.res.getStatus()).toBe(201);
+    expect(rPost1.res.getJson().photoUrl).toContain('/api/photos?id=u-cenda');
+    expect(await mockRedisInstance.get('photo:u-cenda')).toBe('data:image/png;base64,BBB');
+
+    const rPostDup = createReqRes({ method: 'POST', body: { name: 'čenda' }, token: team1Token });
+    await handler(rPostDup.req, rPostDup.res);
+    expect(rPostDup.res.getStatus()).toBe(409);
+    expect(rPostDup.res.getJson().error).toBe('Hráč s tímto jménem v týmu již existuje.');
+
+    const rPost2 = createReqRes({ method: 'POST', body: { id: 'u-adam', name: 'Adam', photoUrl: 'https://img.test/a.png' }, token: team1Token });
+    await handler(rPost2.req, rPost2.res);
+    expect(rPost2.res.getJson().photoUrl).toBe('https://img.test/a.png');
+
+    // Legacy user with inline base64 photoUrl triggers migration on GET
+    await mockRedisInstance.set('user:u-leg', JSON.stringify({ id: 'u-leg', name: 'Božena', photoUrl: 'data:image/jpeg;base64,OLD' }));
+    await mockRedisInstance.sadd('team:team-1:users', 'u-leg');
+
+    const rGetAll = createReqRes({ method: 'GET', token: team1Token });
+    await handler(rGetAll.req, rGetAll.res);
+    expect(rGetAll.res.getStatus()).toBe(200);
+    expect(rGetAll.res.getJson().map((u: any) => u.name)).toEqual(['Adam', 'Božena', 'Čenda']);
+    expect(await mockRedisInstance.get('photo:u-leg')).toBe('data:image/jpeg;base64,OLD');
+    expect(JSON.parse(await mockRedisInstance.get('user:u-leg')).photoUrl).toContain('/api/photos?id=u-leg');
+
+    // Search filter normalizes diacritics
+    const rSearch = createReqRes({ method: 'GET', query: { search: 'cenda' }, token: team1Token });
+    await handler(rSearch.req, rSearch.res);
+    expect(rSearch.res.getJson().map((u: any) => u.id)).toEqual(['u-cenda']);
+
+    // 500 error catch path
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const smSpy = vi.spyOn(mockRedisInstance, 'smembers').mockRejectedValueOnce(new Error('Redis oops'));
+    const r500 = createReqRes({ method: 'GET', token: team1Token });
+    await handler(r500.req, r500.res);
+    expect(r500.res.getStatus()).toBe(500);
+    expect(r500.res.getJson().error).toBe('Redis oops');
+    smSpy.mockRestore();
+    errSpy.mockRestore();
   });
 });

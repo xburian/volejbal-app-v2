@@ -135,10 +135,31 @@ describe('API /api/stats handler', () => {
     statsHandler = mod.default;
   });
 
-  it('rejects unauthenticated requests with 401', async () => {
+  it('rejects unauthenticated requests with 401 and unsupported methods with 405', async () => {
     const { req, res } = createReqRes({ method: 'GET' });
     await statsHandler(req, res);
     expect(res.getStatus()).toBe(401);
+    expect(res.getJson().error).toContain('Neautorizováno');
+
+    const r405 = createReqRes({ method: 'DELETE', token });
+    await statsHandler(r405.req, r405.res);
+    expect(r405.res.getStatus()).toBe(405);
+    expect(r405.res.getJson().error).toContain('Method not allowed');
+  });
+
+  it('bypasses cache on GET ?refresh=true and returns 500 when lock fails', async () => {
+    await mockRedisInstance.set(`team:${teamId}:stats`, JSON.stringify({ pastEventsCount: 99 }));
+    const { req, res } = createReqRes({ method: 'GET', query: { refresh: 'true' }, token });
+    await statsHandler(req, res);
+    expect(res.getStatus()).toBe(200);
+    expect(res.getJson().pastEventsCount).toBe(0);
+
+    // Pre-existing lock causes 500
+    await mockRedisInstance.set(`lock:team:${teamId}:compaction`, 'held');
+    const rErr = createReqRes({ method: 'GET', query: { refresh: 'true' }, token });
+    await statsHandler(rErr.req, rErr.res);
+    expect(rErr.res.getStatus()).toBe(500);
+    expect(rErr.res.getJson().error).toBeTruthy();
   });
 
   it('returns cached snapshot if already present in Redis', async () => {

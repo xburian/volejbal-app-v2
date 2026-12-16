@@ -10,6 +10,7 @@ import * as storage from './services/storage';
 vi.mock('./services/storage', () => ({
   getUsers: vi.fn(),
   createUser: vi.fn(),
+  updateUser: vi.fn(),
   deleteUser: vi.fn(),
   getEvents: vi.fn(),
   createEvent: vi.fn(),
@@ -19,6 +20,8 @@ vi.mock('./services/storage', () => ({
   updateAttendance: vi.fn(),
   getBankAccounts: vi.fn(),
   getSportConfigs: vi.fn(),
+  getIssues: vi.fn(),
+  getCompactedStats: vi.fn(),
   invalidateEventsCache: vi.fn(),
 }));
 
@@ -28,6 +31,7 @@ describe('App Integration', () => {
     localStorage.removeItem('currentUser');
     localStorage.removeItem('selectedEventId');
     localStorage.removeItem('mobileView');
+    sessionStorage.clear();
     // Reset all mocks
     vi.resetAllMocks();
     // Default mock implementations - return empty arrays for integration tests
@@ -81,28 +85,26 @@ describe('App Integration', () => {
     }, { timeout: 2000 });
   });
 
-  // Skipped: Complex integration test - needs proper mock setup for createEvent
-  it.skip('allows creating an event and seeing it in the list', async () => {
+  it('allows creating an event and seeing it in the list', async () => {
     const testUser = { id: 'u1', name: 'Petr' };
     vi.mocked(storage.getUsers).mockResolvedValue([testUser]);
     vi.mocked(storage.getEvents).mockResolvedValue([]);
-    // vi.mocked(storage.createEvent).mockResolvedValue([...]);
+    vi.mocked(storage.createEvent).mockImplementation(async (evt) => [evt]);
 
-    render(<App />);
-    
+    await act(async () => {
+      render(<App />);
+    });
+
     // 2. Wait for login screen to load and show the user
     await waitFor(() => {
       expect(screen.getByText('Vítejte v Sport Plánovači')).toBeInTheDocument();
-    });
-
-    // Wait a bit for users to load
-    await waitFor(() => {
       expect(screen.getByText('Petr')).toBeInTheDocument();
     }, { timeout: 3000 });
 
     // Find and click the Petr button
-    const petrButton = screen.getByText('Petr');
-    fireEvent.click(petrButton);
+    await act(async () => {
+      fireEvent.click(screen.getByText('Petr'));
+    });
 
     // Wait for main app to load
     await waitFor(() => {
@@ -113,7 +115,9 @@ describe('App Integration', () => {
     const addButtons = screen.getAllByRole('button');
     const addBtn = addButtons.find(btn => btn.textContent?.includes('Přidat'));
     expect(addBtn).toBeDefined();
-    fireEvent.click(addBtn!);
+    await act(async () => {
+      fireEvent.click(addBtn!);
+    });
 
     await waitFor(() => {
       expect(screen.getByText('Přidat událost')).toBeInTheDocument();
@@ -128,17 +132,17 @@ describe('App Integration', () => {
     fireEvent.change(numberInputs[0], { target: { value: '2000' } });
 
     // 5. Submit
-    const submitBtn = screen.getByText('Vytvořit událost');
-    fireEvent.click(submitBtn);
+    await act(async () => {
+      fireEvent.click(screen.getByText('Vytvořit událost'));
+    });
 
     // 6. Verify Result
     await waitFor(() => {
-      expect(screen.getByText('Super Zápas')).toBeInTheDocument();
+      expect(screen.getAllByText('Super Zápas').length).toBeGreaterThan(0);
     }, { timeout: 5000 });
   });
 
-  // Skipped: Complex integration test - needs proper mock setup for debt calculation
-  it.skip('shows debt banner when user is in debt', async () => {
+  it('shows debt banner when user is in debt', async () => {
     const today = new Date();
     const pastDate = new Date();
     pastDate.setDate(today.getDate() - 10); // 10 days ago
@@ -158,27 +162,27 @@ describe('App Integration', () => {
     vi.mocked(storage.getUsers).mockResolvedValue([testUser]);
     vi.mocked(storage.getEvents).mockResolvedValue([testEvent]);
 
-    render(<App />);
-    
-    // Wait for login screen to load
-    await waitFor(() => {
-      expect(screen.getByText('Vítejte v Sport Plánovači')).toBeInTheDocument();
+    await act(async () => {
+      render(<App />);
     });
 
-    // Wait for user to appear and click it
+    // Wait for login screen and user to appear
     await waitFor(() => {
+      expect(screen.getByText('Vítejte v Sport Plánovači')).toBeInTheDocument();
       expect(screen.getByText('Dluh')).toBeInTheDocument();
     }, { timeout: 3000 });
 
-    const dluhButton = screen.getByText('Dluh');
-    fireEvent.click(dluhButton);
+    await act(async () => {
+      fireEvent.click(screen.getByText('Dluh'));
+    });
 
     // Wait for app to load and show banner
     await waitFor(() => {
       expect(screen.getByText(/Máte.*nezaplacené/i)).toBeInTheDocument();
-    }, { timeout: 10000 });
+    }, { timeout: 5000 });
 
-    expect(screen.getByText('Celkem k úhradě:')).toBeInTheDocument();
+    expect(screen.getByText(/Celkem k úhradě:/)).toBeInTheDocument();
+    expect(screen.getByText('1000 Kč')).toBeInTheDocument();
   });
 });
 
@@ -597,6 +601,75 @@ describe('Desktop Navigation & Drawers', () => {
       expect(screen.getAllByTestId('player-dashboard').length).toBeGreaterThan(0);
       expect(screen.getByTestId('desktop-tab-profile').className).toContain('text-blue-600');
     });
+  });
+
+  it('deletes an event via ConfirmModal and handles manual refresh, changelog, and issues drawer', async () => {
+    const today = new Date();
+    const future = new Date(today);
+    future.setDate(today.getDate() + 2);
+    const futureEvent = {
+      id: 'e-del',
+      title: 'Zápas ke smazání',
+      date: format(future, 'yyyy-MM-dd'),
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 600,
+      accountNumber: '123/0100',
+      participants: [],
+    };
+    vi.mocked(storage.getEvents).mockResolvedValue([futureEvent]);
+    vi.mocked(storage.deleteEvent).mockResolvedValue([]);
+    vi.mocked(storage.getIssues).mockResolvedValue([]);
+
+    await act(async () => { render(<App />); });
+    await waitFor(() => { expect(screen.getByText('Jan')).toBeInTheDocument(); });
+    await act(async () => { fireEvent.click(screen.getByText('Jan')); });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Zápas ke smazání').length).toBeGreaterThan(0);
+    });
+
+    // Trigger manual refresh
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('desktop-refresh'));
+    });
+
+    // Open AppMenuDrawer -> open Changelog
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('desktop-user-menu'));
+    });
+    await waitFor(() => { expect(screen.getByTestId('app-menu-drawer')).toBeInTheDocument(); });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('menu-item-changelog'));
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole('heading', { level: 1, name: 'Seznam změn' }).length).toBeGreaterThan(0);
+    });
+
+    // Open AppMenuDrawer -> open Issues
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('desktop-user-menu'));
+    });
+    await waitFor(() => { expect(screen.getByTestId('menu-item-issues')).toBeInTheDocument(); });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('menu-item-issues'));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Náměty a chyby')).toBeInTheDocument();
+    });
+
+    // Click delete icon on event card -> confirm in ConfirmModal
+    const deleteBtns = screen.getAllByTitle('Smazat událost');
+    await act(async () => {
+      fireEvent.click(deleteBtns[0]);
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Smazat událost?')).toBeInTheDocument();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Smazat' }));
+    });
+    expect(storage.deleteEvent).toHaveBeenCalledWith('e-del');
   });
 });
 

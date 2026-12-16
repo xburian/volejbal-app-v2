@@ -321,6 +321,47 @@ describe('CreateEventModal — Mobile Bottom Sheet & Form Ergonomics', () => {
     fireEvent.click(backdrop);
     expect(onCloseSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('updates fields on sport type switch, bank account selection, and cost focus/blur', () => {
+    const onCreateSpy = vi.fn();
+    render(
+      <CreateEventModal
+        selectedDate={new Date('2026-05-13')}
+        onClose={vi.fn()}
+        onCreate={onCreateSpy}
+        sportConfigs={defaultConfigs}
+        bankAccounts={[
+          { id: 'ba1', ownerName: 'Jan', accountNumber: '123456/0100', userId: 'u1' },
+          { id: 'ba2', ownerName: 'Petr', accountNumber: '987654/0800', userId: 'u2' },
+        ]}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('sport-type-tenis'));
+    expect(screen.getByDisplayValue('Tenis')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Kurt')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('500')).toBeInTheDocument();
+
+    const costInput = screen.getByDisplayValue('500') as HTMLInputElement;
+    fireEvent.change(costInput, { target: { value: '0' } });
+    fireEvent.focus(costInput);
+    expect(costInput.value).toBe('');
+    fireEvent.blur(costInput);
+    expect(costInput.value).toBe('0');
+
+    fireEvent.change(costInput, { target: { value: '600' } });
+    fireEvent.change(screen.getByTestId('bank-account-select'), { target: { value: 'ba2' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Vytvořit událost' }));
+    expect(onCreateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sportType: 'tenis',
+        totalCost: 600,
+        selectedBankAccountId: 'ba2',
+        accountNumber: '987654/0800',
+      })
+    );
+  });
 });
 
 

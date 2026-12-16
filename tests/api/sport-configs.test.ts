@@ -101,4 +101,44 @@ describe('API /api/sport-configs handler', () => {
     expect(res.statusCode).toBe(200);
     expect(res.jsonData[0]).toMatchObject({ type: 'volejbal', maxPlayers: 10, minPlayers: 10 });
   });
+
+  it('rejects unauthenticated (401), unsupported method (405), and non-array PUT body (400)', async () => {
+    const rUnauth = createReqRes('GET');
+    await handler(rUnauth.req, rUnauth.res);
+    expect(rUnauth.res.statusCode).toBe(401);
+    expect(rUnauth.res.jsonData.error).toBe('Neautorizováno. Přihlaste se prosím k týmu.');
+
+    const rMethod = createReqRes('DELETE', undefined, token);
+    await handler(rMethod.req, rMethod.res);
+    expect(rMethod.res.statusCode).toBe(405);
+    expect(rMethod.res.jsonData.error).toBe('Method not allowed');
+
+    const rBadPut = createReqRes('PUT', { notAnArray: true }, token);
+    await handler(rBadPut.req, rBadPut.res);
+    expect(rBadPut.res.statusCode).toBe(400);
+    expect(rBadPut.res.jsonData.error).toBe('Body must be an array of sport configs');
+  });
+
+  it('falls back to legacy global sportconfigs key and clamps non-positive minPlayers', async () => {
+    await mockRedisInstance.set(
+      'sportconfigs',
+      JSON.stringify([{ type: 'tenis', label: 'Tenis', maxPlayers: 4, minPlayers: 0, defaultCost: 500, defaultLocation: 'Kurt', teamSize: 2 }])
+    );
+
+    const { req, res } = createReqRes('GET', undefined, token);
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.jsonData[0]).toMatchObject({ type: 'tenis', maxPlayers: 4, minPlayers: 2 });
+
+    // 500 error catch path
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const getSpy = vi.spyOn(mockRedisInstance, 'get').mockRejectedValueOnce(new Error('KV down'));
+    const r500 = createReqRes('GET', undefined, token);
+    await handler(r500.req, r500.res);
+    expect(r500.res.statusCode).toBe(500);
+    expect(r500.res.jsonData.error).toBe('KV down');
+    getSpy.mockRestore();
+    errSpy.mockRestore();
+  });
 });

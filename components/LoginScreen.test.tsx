@@ -172,5 +172,56 @@ describe('LoginScreen - Photo Upload Feature', () => {
 
     expect(mockOnLogoutTeam).toHaveBeenCalled();
   });
+
+  it('clears search query, deletes a user via ConfirmModal, and displays API errors', async () => {
+    const users: User[] = [
+      { id: 'u1', name: 'Petr' },
+      { id: 'u2', name: 'Jan' },
+    ];
+    vi.mocked(storage.getUsers).mockResolvedValue(users);
+    vi.mocked(storage.deleteUser).mockResolvedValue();
+    vi.mocked(storage.createUser).mockRejectedValueOnce(new Error('Duplicitní jméno'));
+
+    const user = userEvent.setup();
+    render(<LoginScreen onLogin={mockOnLogin} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Petr')).toBeInTheDocument();
+    });
+
+    // Search with no match -> clear search
+    const searchInput = screen.getByPlaceholderText('Hledat hráče...');
+    await user.type(searchInput, 'zzz');
+    expect(screen.getByText('Žádný hráč nenalezen.')).toBeInTheDocument();
+    await user.click(screen.getByTitle('Vymazat hledání'));
+    expect(screen.getByText('Petr')).toBeInTheDocument();
+
+    // Delete user via ConfirmModal
+    const deleteBtns = screen.getAllByTitle('Smazat uživatele');
+    await user.click(deleteBtns[0]);
+    expect(screen.getByText('Smazat uživatele?')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Smazat' }));
+
+    await waitFor(() => {
+      expect(storage.deleteUser).toHaveBeenCalledWith('u1');
+      expect(screen.queryByText('Petr')).not.toBeInTheDocument();
+    });
+
+    // Create user error
+    await user.type(screen.getByPlaceholderText('Vaše jméno...'), 'Jan');
+    await user.click(screen.getByText('Vytvořit'));
+    await waitFor(() => {
+      expect(screen.getByText('Duplicitní jméno')).toBeInTheDocument();
+    });
+  });
+
+  it('shows error when loading users fails', async () => {
+    vi.mocked(storage.getUsers).mockRejectedValueOnce(new Error('Network error'));
+    render(<LoginScreen onLogin={mockOnLogin} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Nepodařilo se načíst uživatele.')).toBeInTheDocument();
+    });
+  });
 });
 

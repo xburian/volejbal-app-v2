@@ -1,0 +1,99 @@
+name: Mutation Testing (Stryker)
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'api/**'
+      - 'services/**'
+      - 'utils/**'
+      - 'hooks/**'
+      - 'components/EventDetail/**'
+      - 'types.ts'
+      - 'stryker.config.mjs'
+  schedule:
+    # Weekly full mutation run every Sunday at 03:00 UTC
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+jobs:
+  pr-incremental:
+    name: PR Incremental Mutation Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code (with history for --since)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore Stryker incremental cache
+        uses: actions/cache@v4
+        with:
+          path: reports/stryker-incremental.json
+          key: stryker-inc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'stryker.config.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            stryker-inc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'stryker.config.mjs') }}-
+            stryker-inc-${{ runner.os }}-
+
+      - name: Run incremental Stryker mutation testing
+        run: npm run test:mutate:pr -- --concurrency 4
+
+      - name: Upload PR mutation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stryker-pr-report
+          path: |
+            reports/mutation/mutation.html
+            reports/mutation/mutation.json
+          if-no-files-found: ignore
+
+  weekly-full-matrix:
+    name: Full Mutation Matrix (Tier ${{ matrix.tier }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [1, 2, 3, 4]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Tier ${{ matrix.tier }} mutation tests
+        run: |
+          mkdir -p reports/mutation
+          npm run test:mutate:tier${{ matrix.tier }} -- --concurrency 4 --force
+          mv reports/mutation/mutation.json reports/mutation/tier${{ matrix.tier }}.json
+          mv reports/mutation/mutation.html reports/mutation/tier${{ matrix.tier }}.html
+
+      - name: Upload Tier ${{ matrix.tier }} report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stryker-tier${{ matrix.tier }}-report
+          path: |
+            reports/mutation/tier${{ matrix.tier }}.html
+            reports/mutation/tier${{ matrix.tier }}.json
+          if-no-files-found: warn

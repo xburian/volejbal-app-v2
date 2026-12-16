@@ -91,7 +91,7 @@ vi.mock('@upstash/redis', () => {
       ttl = mockRedisInstance.ttl.bind(mockRedisInstance);
       sadd = mockRedisInstance.sadd.bind(mockRedisInstance);
       srem = mockRedisInstance.srem.bind(mockRedisInstance);
-      smembers = mockRedisInstance.smembers.bind(mockRedisInstance);
+      smembers = (...args: [string]) => mockRedisInstance.smembers(...args);
       scard = mockRedisInstance.scard.bind(mockRedisInstance);
       pipeline = mockRedisInstance.pipeline.bind(mockRedisInstance);
     },
@@ -373,6 +373,154 @@ describe('API /api/auth handler', () => {
       const updatedTeamRaw = await mockRedisInstance.get('team:team-nahravame-si');
       const updatedTeam = JSON.parse(updatedTeamRaw);
       expect(updatedTeam.passwordHash).not.toBe(hashPassword('1234'));
+    });
+
+    it('revokes prior refresh tokens on password change and validates missing passwords / missing team', async () => {
+      const validToken = createAccessToken({ teamId: 'team-nahravame-si', teamName: 'nahravame-si' });
+      // Seed default team & existing old refresh token
+      await handler(createReqRes({ method: 'GET' }).req, createReqRes({ method: 'GET' }).res);
+      await mockRedisInstance.set('refreshtoken:old-rt', JSON.stringify({ teamId: 'team-nahravame-si' }));
+      await mockRedisInstance.sadd('team:team-nahravame-si:refresh_tokens', 'old-rt');
+
+      const rMissing = createReqRes({
+        body: { action: 'change-password', oldPassword: '1234' },
+        headers: { authorization: `Bearer ${validToken}` },
+      });
+      await handler(rMissing.req, rMissing.res);
+      expect(rMissing.res.getStatus()).toBe(400);
+      expect(rMissing.res.getJson().error).toBe('Zadejte stávající i nové heslo.');
+
+      const rChange = createReqRes({
+        body: { action: 'change-password', oldPassword: '1234', newPassword: 'new-pass-ok' },
+        headers: { authorization: `Bearer ${validToken}` },
+      });
+      await handler(rChange.req, rChange.res);
+      expect(rChange.res.getStatus()).toBe(200);
+      expect(await mockRedisInstance.get('refreshtoken:old-rt')).toBeNull();
+      const activeTokens = await mockRedisInstance.smembers('team:team-nahravame-si:refresh_tokens');
+      expect(activeTokens).toEqual([rChange.res.getJson().refreshToken]);
+
+      const ghostToken = createAccessToken({ teamId: 'team-ghost', teamName: 'Ghost' });
+      const r404 = createReqRes({
+        body: { action: 'change-password', oldPassword: '1234', newPassword: 'new-pass-ok' },
+        headers: { authorization: `Bearer ${ghostToken}` },
+      });
+      await handler(r404.req, r404.res);
+      expect(r404.res.getStatus()).toBe(404);
+      expect(r404.res.getJson().error).toBe('Tým nebyl nalezen.');
+    });
+  });
+
+  describe('routing, validation, rate limit, string body, and error paths', () => {
+    it('rejects unsupported HTTP methods, unknown actions, empty GET teams, and handles string/invalid JSON bodies', async () => {
+      const r405 = createReqRes({ method: 'DELETE' });
+      await handler(r405.req, r405.res);
+      expect(r405.res.getStatus()).toBe(405);
+      expect(r405.res.getJson().error).toBe('Method not allowed');
+
+      const rUnknown = createReqRes({ body: { action: 'mystery' } });
+      await handler(rUnknown.req, rUnknown.res);
+      expect(rUnknown.res.getStatus()).toBe(400);
+      expect(rUnknown.res.getJson().error).toBe('Neznámá akce (action)');
+
+      const rMalformed = createReqRes({ body: '{bad-json' });
+      await handler(rMalformed.req, rMalformed.res);
+      expect(rMalformed.res.getStatus()).toBe(400);
+
+      // Stringified JSON body works cleanly
+      const rString = createReqRes({
+        body: JSON.stringify({ action: 'create-team', name: 'Řetězec', password: 'abc' }),
+      });
+      await handler(rString.req, rString.res);
+      expect(rString.res.getStatus()).toBe(201);
+      expect(rString.res.getJson().team.name).toBe('Řetězec');
+    });
+
+    it('validates create-team name and password lengths', async () => {
+      const rNoName = createReqRes({ body: { action: 'create-team', name: ' ', password: '123' } });
+      await handler(rNoName.req, rNoName.res);
+      expect(rNoName.res.getStatus()).toBe(400);
+      expect(rNoName.res.getJson().error).toBe('Název týmu je povinný.');
+
+      const rShortName = createReqRes({ body: { action: 'create-team', name: 'A', password: '123' } });
+      await handler(rShortName.req, rShortName.res);
+      expect(rShortName.res.getStatus()).toBe(400);
+      expect(rShortName.res.getJson().error).toBe('Název týmu musí mít alespoň 2 znaky.');
+
+      const rShortPw = createReqRes({ body: { action: 'create-team', name: 'Valid Team', password: '12' } });
+      await handler(rShortPw.req, rShortPw.res);
+      expect(rShortPw.res.getStatus()).toBe(400);
+      expect(rShortPw.res.getJson().error).toBe('Heslo týmu musí mít alespoň 3 znaky.');
+    });
+
+    it('supports login by case-insensitive teamName, handles missing creds, unknown team, rate limit 429, refresh edge cases, and 500 catch', async () => {
+      // Create team first
+      const rCreate = createReqRes({
+        body: { action: 'create-team', name: 'Brno Stars', password: 'secret' },
+      });
+      await handler(rCreate.req, rCreate.res);
+      expect(rCreate.res.getStatus()).toBe(201);
+
+      // Login using teamName in different case
+      const rLoginName = createReqRes({
+        body: { action: 'login', teamName: 'brno stars', password: 'secret' },
+        headers: { 'x-forwarded-for': '10.0.0.1' },
+      });
+      await handler(rLoginName.req, rLoginName.res);
+      expect(rLoginName.res.getStatus()).toBe(200);
+      expect(rLoginName.res.getJson().team.name).toBe('Brno Stars');
+
+      // Missing creds
+      const rMissing = createReqRes({
+        body: { action: 'login', teamId: 'x' },
+        headers: { 'x-forwarded-for': '10.0.0.2' },
+      });
+      await handler(rMissing.req, rMissing.res);
+      expect(rMissing.res.getStatus()).toBe(400);
+
+      // Unknown team
+      const rUnknownTeam = createReqRes({
+        body: { action: 'login', teamName: 'Nonexistent', password: 'secret' },
+        headers: { 'x-forwarded-for': '10.0.0.3' },
+      });
+      await handler(rUnknownTeam.req, rUnknownTeam.res);
+      expect(rUnknownTeam.res.getStatus()).toBe(401);
+
+      // Rate limit after 10 login attempts from same IP
+      for (let i = 0; i < 10; i++) {
+        await handler(
+          createReqRes({ body: { action: 'login', teamId: 'x', password: 'y' }, headers: { 'x-forwarded-for': '9.9.9.9' } }).req,
+          createReqRes({ body: { action: 'login', teamId: 'x', password: 'y' }, headers: { 'x-forwarded-for': '9.9.9.9' } }).res
+        );
+      }
+      const r429 = createReqRes({
+        body: { action: 'login', teamId: 'x', password: 'y' },
+        headers: { 'x-forwarded-for': '9.9.9.9' },
+      });
+      await handler(r429.req, r429.res);
+      expect(r429.res.getStatus()).toBe(429);
+
+      // Refresh validation: missing token & orphaned teamId
+      const rRefMissing = createReqRes({ body: { action: 'refresh' } });
+      await handler(rRefMissing.req, rRefMissing.res);
+      expect(rRefMissing.res.getStatus()).toBe(400);
+      expect(rRefMissing.res.getJson().error).toBe('Chybí refresh token.');
+
+      await mockRedisInstance.set('refreshtoken:orphan-rt', JSON.stringify({ teamId: 'deleted-team' }));
+      const rRefOrphan = createReqRes({ body: { action: 'refresh', refreshToken: 'orphan-rt' } });
+      await handler(rRefOrphan.req, rRefOrphan.res);
+      expect(rRefOrphan.res.getStatus()).toBe(401);
+      expect(rRefOrphan.res.getJson().error).toBe('Tým již neexistuje.');
+
+      // 500 error catch path
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const smSpy = vi.spyOn(mockRedisInstance, 'smembers').mockRejectedValueOnce(new Error('Redis burst'));
+      const r500 = createReqRes({ method: 'GET' });
+      await handler(r500.req, r500.res);
+      expect(r500.res.getStatus()).toBe(500);
+      expect(r500.res.getJson().error).toBe('Redis burst');
+      smSpy.mockRestore();
+      errSpy.mockRestore();
     });
   });
 });

@@ -78,7 +78,7 @@ vi.mock('@upstash/redis', () => {
       sadd = mockRedisInstance.sadd.bind(mockRedisInstance);
       srem = mockRedisInstance.srem.bind(mockRedisInstance);
       sismember = mockRedisInstance.sismember.bind(mockRedisInstance);
-      smembers = mockRedisInstance.smembers.bind(mockRedisInstance);
+      smembers = (...args: [string]) => mockRedisInstance.smembers(...args);
       scard = mockRedisInstance.scard.bind(mockRedisInstance);
       pipeline = mockRedisInstance.pipeline.bind(mockRedisInstance);
     },
@@ -405,6 +405,96 @@ describe('API /api/events handler', () => {
 
       // Verify cached stats was deleted
       expect(await mockRedisInstance.get('team:team-1:stats')).toBeNull();
+    });
+
+    it('rejects unsupported HTTP methods with 405 and missing DELETE id with 400', async () => {
+      const r405 = createReqRes({ method: 'PATCH', token: team1Token });
+      await handler(r405.req, r405.res);
+      expect(r405.res.getStatus()).toBe(405);
+      expect(r405.res.getJson().error).toContain('Method not allowed');
+
+      const r400 = createReqRes({ method: 'DELETE', token: team1Token });
+      await handler(r400.req, r400.res);
+      expect(r400.res.getStatus()).toBe(400);
+      expect(r400.res.getJson().error).toBe('Event ID is required');
+    });
+
+    it('normalizes invalid sportType, clears null keys on PUT, cascades attendance on DELETE, and handles 400/403/404/500', async () => {
+      // Invalid sportType normalized to volejbal and participants stripped on single POST
+      const rPost = createReqRes({
+        method: 'POST',
+        body: { id: 'e-norm', title: 'X', date: '2026-01-01', time: '18:00', location: 'H', totalCost: 100, sportType: 'curling', participants: [{ userId: 'u1' }] },
+        token: team1Token,
+      });
+      await handler(rPost.req, rPost.res);
+      expect(rPost.res.getStatus()).toBe(201);
+      const savedSingle = JSON.parse(await mockRedisInstance.get('event:e-norm'));
+      expect(savedSingle.sportType).toBe('volejbal');
+      expect(savedSingle.participants).toBeUndefined();
+
+      // Batch POST via array body & invalid sportType
+      const rBatch = createReqRes({
+        method: 'POST',
+        body: [{ title: 'B1', sportType: 'golf' }],
+        token: team1Token,
+      });
+      await handler(rBatch.req, rBatch.res);
+      expect(rBatch.res.getStatus()).toBe(201);
+      expect(rBatch.res.getJson().count).toBe(1);
+      const batchId = rBatch.res.getJson().ids[0];
+      expect(JSON.parse(await mockRedisInstance.get(`event:${batchId}`)).sportType).toBe('volejbal');
+
+      // PUT validations: 400 missing id, 404 not found, 403 wrong team
+      const rPut400 = createReqRes({ method: 'PUT', body: { title: 'NoId' }, token: team1Token });
+      await handler(rPut400.req, rPut400.res);
+      expect(rPut400.res.getStatus()).toBe(400);
+      expect(rPut400.res.getJson().error).toBe('Event ID is required');
+
+      const rPut404 = createReqRes({ method: 'PUT', body: { id: 'missing' }, token: team1Token });
+      await handler(rPut404.req, rPut404.res);
+      expect(rPut404.res.getStatus()).toBe(404);
+      expect(rPut404.res.getJson().error).toBe('Event not found');
+
+      const rPut403 = createReqRes({ method: 'PUT', body: { id: 'e-norm', winningTeam: 'A' }, token: team2Token });
+      await handler(rPut403.req, rPut403.res);
+      expect(rPut403.res.getStatus()).toBe(403);
+
+      // PUT with winningTeam: null removes winningTeam key
+      await handler(createReqRes({ method: 'PUT', body: { id: 'e-norm', winningTeam: 'A' }, token: team1Token }).req, createReqRes({ method: 'PUT', body: { id: 'e-norm', winningTeam: 'A' }, token: team1Token }).res);
+      const rPutNull = createReqRes({ method: 'PUT', body: { id: 'e-norm', winningTeam: null }, token: team1Token });
+      await handler(rPutNull.req, rPutNull.res);
+      expect(JSON.parse(await mockRedisInstance.get('event:e-norm')).winningTeam).toBeUndefined();
+
+      // GET with unknown user in live attendance -> 'Neznámý' and invalid stored sportType
+      await mockRedisInstance.set('event:e-norm', JSON.stringify({ id: 'e-norm', sportType: 'bogus', participants: [{ userId: 'ghost', name: 'OldName', status: 'joined' }] }));
+      await mockRedisInstance.set('attendance:e-norm_ghost', JSON.stringify({ eventId: 'e-norm', userId: 'ghost', status: 'joined', hasPaid: true }));
+      await mockRedisInstance.sadd('attendance:event:e-norm', 'e-norm_ghost');
+      await mockRedisInstance.sadd('attendance:user:ghost', 'e-norm_ghost');
+
+      const rGet = createReqRes({ method: 'GET', token: team1Token });
+      await handler(rGet.req, rGet.res);
+      const normEvt = rGet.res.getJson().find((e: any) => e.id === 'e-norm');
+      expect(normEvt.sportType).toBe('volejbal');
+      expect(normEvt.teamId).toBe('team-1');
+      expect(normEvt.participants.find((p: any) => p.userId === 'ghost')?.name).toBe('Neznámý');
+
+      // DELETE cascades attendance:user:* and attendance:*
+      const rDel = createReqRes({ method: 'DELETE', query: { id: 'e-norm' }, token: team1Token });
+      await handler(rDel.req, rDel.res);
+      expect(rDel.res.getStatus()).toBe(200);
+      expect(await mockRedisInstance.get('attendance:e-norm_ghost')).toBeNull();
+      expect(await mockRedisInstance.smembers('attendance:user:ghost')).toEqual([]);
+      expect(await mockRedisInstance.smembers('attendance:event:e-norm')).toEqual([]);
+
+      // 500 error catch path
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const smSpy = vi.spyOn(mockRedisInstance, 'smembers').mockRejectedValueOnce(new Error('Redis down'));
+      const r500 = createReqRes({ method: 'GET', token: team1Token });
+      await handler(r500.req, r500.res);
+      expect(r500.res.getStatus()).toBe(500);
+      expect(r500.res.getJson().error).toBe('Redis down');
+      smSpy.mockRestore();
+      errSpy.mockRestore();
     });
   });
 });

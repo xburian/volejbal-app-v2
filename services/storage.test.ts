@@ -552,4 +552,418 @@ describe('Storage Service (localStorage)', () => {
       expect(recomputeResult.stats.pastEventsCount).toBe(1);
     });
   });
+
+  // ---- Photos, Bank Accounts, Issues & Edge Cases (localStorage) ----
+
+  describe('Photos, Bank Accounts, Issues & Local Edge Cases', () => {
+    it('uploads and deletes user photo in localStorage', async () => {
+      const user = await storage.createUser('Foto');
+      const url = await storage.uploadUserPhoto(user.id, 'data:image/png;base64,ABC');
+      expect(url).toBe('data:image/png;base64,ABC');
+      let users = await storage.getUsers();
+      expect(users.find(u => u.id === user.id)?.photoUrl).toBe('data:image/png;base64,ABC');
+
+      await storage.deleteUserPhoto(user.id);
+      users = await storage.getUsers();
+      expect(users.find(u => u.id === user.id)?.photoUrl).toBeUndefined();
+
+      // Missing user should be a safe no-op
+      expect(await storage.uploadUserPhoto('missing', 'data:image/png;base64,XYZ')).toBe('data:image/png;base64,XYZ');
+      await expect(storage.deleteUserPhoto('missing')).resolves.toBeUndefined();
+    });
+
+    it('creates bank accounts, trims fields, and rejects duplicate userId', async () => {
+      expect(await storage.getBankAccounts()).toEqual([]);
+      const acc = await storage.createBankAccount('  Jan  ', '  123/0100  ', 'u1');
+      expect(acc.ownerName).toBe('Jan');
+      expect(acc.accountNumber).toBe('123/0100');
+      expect(acc.userId).toBe('u1');
+      expect(await storage.getBankAccounts()).toHaveLength(1);
+
+      await expect(storage.createBankAccount('Jan 2', '999/0100', 'u1')).rejects.toThrow(
+        'Již máte nastavený bankovní účet.'
+      );
+    });
+
+    it('handles localStorage issues CRUD and throws on missing issue update', async () => {
+      expect(await storage.getIssues()).toEqual([]);
+      const created = await storage.createIssue({
+        id: 'iss-1',
+        title: 'Chyba',
+        description: 'Popis',
+        tag: 'bug',
+        authorId: 'u1',
+        authorName: 'Jan',
+      });
+      expect(created.status).toBe('todo');
+      expect(await storage.getIssues()).toHaveLength(1);
+
+      const updated = await storage.updateIssue('iss-1', { status: 'done', title: 'Hotovo' });
+      expect(updated.status).toBe('done');
+      expect(updated.title).toBe('Hotovo');
+
+      await expect(storage.updateIssue('missing', { status: 'done' })).rejects.toThrow('Issue not found');
+
+      await storage.deleteIssue('iss-1');
+      expect(await storage.getIssues()).toEqual([]);
+    });
+
+    it('markAllParticipantsPaid creates joined+paid records for users without existing attendance', async () => {
+      const u1 = await storage.createUser('Novy');
+      await storage.createEvent({
+        id: 'evt-new-paid',
+        title: 'Paid Event',
+        date: '2026-07-01',
+        time: '18:00',
+        location: 'Hala',
+        totalCost: 200,
+        accountNumber: '',
+        participants: [],
+      });
+      await storage.markAllParticipantsPaid('evt-new-paid', [u1.id]);
+      const events = await storage.getEvents();
+      const p = events.find(e => e.id === 'evt-new-paid')!.participants.find(x => x.userId === u1.id);
+      expect(p?.status).toBe('joined');
+      expect(p?.hasPaid).toBe(true);
+    });
+
+    it('changeTeamPassword resolves in local mode and session getters handle malformed storage', async () => {
+      await expect(storage.changeTeamPassword('old', 'new')).resolves.toBeUndefined();
+      localStorage.setItem('current_team', '{broken-json');
+      expect(storage.getCurrentTeam()).toBeNull();
+      localStorage.setItem('team_access_token', 'ls-tok');
+      localStorage.setItem('team_refresh_token', 'ls-ref');
+      storage.setSession(null, null);
+      expect(storage.getAccessToken()).toBeNull();
+      expect(storage.getRefreshToken()).toBeNull();
+      localStorage.setItem('team_access_token', 'ls-tok-only');
+      expect(storage.getAccessToken()).toBe('ls-tok-only');
+    });
+  });
+});
+
+describe('Storage Service (API mode)', () => {
+  const mockJsonResponse = (data: any, status = 200) =>
+    new Response(JSON.stringify(data), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  beforeEach(() => {
+    vi.stubEnv('VITEST', '');
+    delete (window as any).__VITEST__;
+    localStorage.clear();
+    storage.clearTeamSession();
+    fetchSpy.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    storage.clearTeamSession();
+  });
+
+  it('sends Authorization Bearer header on authenticated API requests', async () => {
+    storage.setSession('my-access-token', 'my-refresh-token', {
+      id: 't1',
+      name: 'Team 1',
+      createdAt: '2026-01-01',
+    });
+
+    fetchSpy.mockResolvedValueOnce(mockJsonResponse([{ id: 'u1', name: 'Jan' }]));
+
+    const users = await storage.getUsers();
+    expect(users).toEqual([{ id: 'u1', name: 'Jan' }]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe('/api/users');
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer my-access-token');
+  });
+
+  it('uses a single refresh mutex across concurrent 401 responses and retries both requests', async () => {
+    storage.setSession('expired-token', 'valid-refresh', {
+      id: 't1',
+      name: 'Team 1',
+      createdAt: '2026-01-01',
+    });
+
+    let refreshCount = 0;
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const authHeader = (init?.headers as Record<string, string>)?.Authorization;
+
+      if (url === '/api/auth') {
+        refreshCount++;
+        return mockJsonResponse({ accessToken: 'fresh-access', refreshToken: 'fresh-refresh' }, 200);
+      }
+
+      if (authHeader === 'Bearer expired-token') {
+        return mockJsonResponse({ error: 'Token expired' }, 401);
+      }
+
+      if (url === '/api/users' && authHeader === 'Bearer fresh-access') {
+        return mockJsonResponse([{ id: 'u1', name: 'Jan' }], 200);
+      }
+      if (url === '/api/events' && authHeader === 'Bearer fresh-access') {
+        return mockJsonResponse([{ id: 'e1', title: 'Match' }], 200);
+      }
+
+      return mockJsonResponse({ error: 'Unexpected' }, 500);
+    });
+
+    const [users, events] = await Promise.all([storage.getUsers(), storage.getEvents()]);
+
+    expect(refreshCount).toBe(1);
+    expect(users).toEqual([{ id: 'u1', name: 'Jan' }]);
+    expect(events).toEqual([{ id: 'e1', title: 'Match' }]);
+    expect(storage.getAccessToken()).toBe('fresh-access');
+    expect(storage.getRefreshToken()).toBe('fresh-refresh');
+  });
+
+  it('calls clearTeamSession when refresh endpoint returns 401 or 403', async () => {
+    storage.setSession('expired-token', 'revoked-refresh', {
+      id: 't1',
+      name: 'Team 1',
+      createdAt: '2026-01-01',
+    });
+
+    fetchSpy
+      .mockResolvedValueOnce(mockJsonResponse({ error: 'Unauthorized' }, 401)) // initial /users
+      .mockResolvedValueOnce(mockJsonResponse({ error: 'Revoked' }, 403));     // /auth refresh
+
+    await expect(
+      storage.createUser('Jan')
+    ).rejects.toThrow('Unauthorized');
+
+    expect(storage.getAccessToken()).toBeNull();
+    expect(storage.getRefreshToken()).toBeNull();
+    expect(storage.getCurrentTeam()).toBeNull();
+  });
+
+  it('does not clear session on network error during token refresh', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    storage.setSession('expired-token', 'valid-refresh', {
+      id: 't1',
+      name: 'Team 1',
+      createdAt: '2026-01-01',
+    });
+
+    fetchSpy
+      .mockResolvedValueOnce(mockJsonResponse({ error: 'Unauthorized' }, 401))
+      .mockRejectedValueOnce(new Error('Network down'));
+
+    await expect(storage.createUser('Jan')).rejects.toThrow('Unauthorized');
+
+    // Session tokens preserved for retry when network recovers
+    expect(storage.getAccessToken()).toBe('expired-token');
+    expect(storage.getRefreshToken()).toBe('valid-refresh');
+    expect(storage.getCurrentTeam()?.id).toBe('t1');
+    warnSpy.mockRestore();
+  });
+
+  it('caches users/events/bankAccounts within TTL and refetches after expiry or invalidation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T10:00:00Z'));
+
+    fetchSpy
+      .mockResolvedValueOnce(mockJsonResponse([{ id: 'u1', name: 'A' }]))
+      .mockResolvedValueOnce(mockJsonResponse([{ id: 'u1', name: 'B' }]))
+      .mockResolvedValueOnce(mockJsonResponse([{ id: 'e1', title: 'E1' }]))
+      .mockResolvedValueOnce(mockJsonResponse([{ id: 'e1', title: 'E2' }]))
+      .mockResolvedValueOnce(mockJsonResponse([{ id: 'b1', ownerName: 'Owner', accountNumber: '1/0100', userId: 'u1' }]))
+      .mockResolvedValueOnce(mockJsonResponse([{ id: 'b2', ownerName: 'Owner2', accountNumber: '2/0100', userId: 'u2' }]));
+
+    // Users: 60s TTL
+    expect(await storage.getUsers()).toHaveLength(1);
+    expect(await storage.getUsers()).toHaveLength(1); // cached
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(60_001);
+    const refreshedUsers = await storage.getUsers();
+    expect(refreshedUsers[0].name).toBe('B');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Events: 30s TTL
+    expect((await storage.getEvents())[0].title).toBe('E1');
+    expect((await storage.getEvents())[0].title).toBe('E1'); // cached
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+    vi.advanceTimersByTime(30_001);
+    expect((await storage.getEvents())[0].title).toBe('E2');
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+
+    // Bank accounts: 30s TTL + manual invalidation
+    expect((await storage.getBankAccounts())[0].id).toBe('b1');
+    expect((await storage.getBankAccounts())[0].id).toBe('b1'); // cached
+    expect(fetchSpy).toHaveBeenCalledTimes(5);
+
+    storage.invalidateBankAccountsCache();
+    expect((await storage.getBankAccounts())[0].id).toBe('b2');
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+  });
+
+  it('serializes undefined fields as null in updateEvent and handles CRUD API calls', async () => {
+    storage.setSession('tok', 'ref');
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/events' && init?.method === 'PUT') {
+        return mockJsonResponse({ ok: true });
+      }
+      if (url === '/api/events' && (!init?.method || init.method === 'GET')) {
+        return mockJsonResponse([]);
+      }
+      if (url === '/api/events' && init?.method === 'POST') {
+        return mockJsonResponse({ ok: true });
+      }
+      if (url === '/api/events-batch' && init?.method === 'POST') {
+        return mockJsonResponse({ success: true });
+      }
+      if (url.startsWith('/api/events?id=') && init?.method === 'DELETE') {
+        return mockJsonResponse({ ok: true });
+      }
+      if (url === '/api/attendance' && init?.method === 'PUT') {
+        return mockJsonResponse({ ok: true });
+      }
+      if (url === '/api/photos' && init?.method === 'POST') {
+        return mockJsonResponse({ photoUrl: '/api/photos?id=u1&v=1' });
+      }
+      if (url.startsWith('/api/photos?id=') && init?.method === 'DELETE') {
+        return mockJsonResponse({ success: true });
+      }
+      if (url === '/api/sport-configs' && init?.method === 'PUT') {
+        return mockJsonResponse([{ type: 'volejbal', label: 'Volejbal', maxPlayers: 12, minPlayers: 6, defaultCost: 200, defaultLocation: 'Hala' }]);
+      }
+      if (url === '/api/stats' && init?.method === 'POST') {
+        return mockJsonResponse({ success: true, stats: { version: 1, pastEventsCount: 0 } });
+      }
+      if (url === '/api/stats?refresh=true') {
+        return mockJsonResponse({ version: 1, pastEventsCount: 2 });
+      }
+      return mockJsonResponse({});
+    });
+
+    await storage.updateEvent({
+      id: 'e1',
+      title: 'Hra',
+      date: '2026-06-01',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 500,
+      accountNumber: '',
+      participants: [],
+      winningTeam: undefined,
+    });
+
+    const putCall = fetchSpy.mock.calls.find(([u, i]) => u === '/api/events' && i?.method === 'PUT');
+    expect(putCall).toBeDefined();
+    expect(JSON.parse(String(putCall![1]?.body)).winningTeam).toBeNull();
+
+    await storage.createEvent({
+      id: 'e2',
+      title: 'Hra 2',
+      date: '2026-06-02',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 500,
+      accountNumber: '',
+      participants: [],
+    });
+    await storage.createEventsBatch([{
+      id: 'e3',
+      title: 'Hra 3',
+      date: '2026-06-03',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 500,
+      accountNumber: '',
+      participants: [],
+    }]);
+    await storage.deleteEvent('e3');
+    await storage.updateAttendance('e1', 'u1', 'joined', true);
+    await storage.markAllParticipantsPaid('e1', ['u1', 'u2']);
+
+    const photoUrl = await storage.uploadUserPhoto('u1', 'data:image/png;base64,AA==');
+    expect(photoUrl).toBe('/api/photos?id=u1&v=1');
+    await storage.deleteUserPhoto('u1');
+
+    const configs = await storage.updateSportConfigs([
+      { type: 'volejbal', label: 'Volejbal', maxPlayers: 12, minPlayers: 6, defaultCost: 200, defaultLocation: 'Hala', teamSize: null },
+    ]);
+    expect(configs).toHaveLength(1);
+
+    const stats = await storage.getCompactedStats(true);
+    expect(stats.pastEventsCount).toBe(2);
+    const recomputed = await storage.recomputeStats();
+    expect(recomputed.success).toBe(true);
+  });
+
+  it('handles loginTeam, logoutTeamSession, and changeTeamPassword in API mode', async () => {
+    const team = { id: 't1', name: 'Tým 1', createdAt: '2026-01-01' };
+
+    fetchSpy
+      .mockResolvedValueOnce(mockJsonResponse({ accessToken: 'a1', refreshToken: 'r1', team }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true, accessToken: 'a2', refreshToken: 'r2' }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true }));
+
+    const loginRes = await storage.loginTeam('t1', 'pass');
+    expect(loginRes.accessToken).toBe('a1');
+    expect(storage.getAccessToken()).toBe('a1');
+
+    await storage.changeTeamPassword('pass', 'new-pass');
+    expect(storage.getAccessToken()).toBe('a2');
+    expect(storage.getRefreshToken()).toBe('r2');
+
+    await storage.logoutTeamSession();
+    expect(storage.getAccessToken()).toBeNull();
+    expect(storage.getCurrentTeam()).toBeNull();
+  });
+
+  it('handles issues, teams, bank accounts, sport configs, and user mutations in API mode', async () => {
+    storage.setSession('tok', 'ref');
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/users' && init?.method === 'PUT') return mockJsonResponse({ id: 'u1', name: 'Renamed' });
+      if (url.startsWith('/api/users?id=') && init?.method === 'DELETE') return mockJsonResponse({});
+      if (url === '/api/bank-accounts' && init?.method === 'POST') return mockJsonResponse({ id: 'ba1', ownerName: 'Jan', accountNumber: '1/0100', userId: 'u1' });
+      if (url === '/api/sport-configs' && (!init?.method || init.method === 'GET')) {
+        return mockJsonResponse([{ type: 'volejbal', label: 'Volejbal', maxPlayers: 12, defaultCost: 200, defaultLocation: 'Hala' }]);
+      }
+      if (url === '/api/issues' && (!init?.method || init.method === 'GET')) return mockJsonResponse([{ id: 'i1', title: 'Bug' }]);
+      if (url === '/api/issues' && init?.method === 'POST') return mockJsonResponse({ id: 'i2', title: 'New', status: 'todo' });
+      if (url === '/api/issues' && init?.method === 'PUT') return mockJsonResponse({ id: 'i2', title: 'New', status: 'done' });
+      if (url.startsWith('/api/issues?id=') && init?.method === 'DELETE') return mockJsonResponse({ success: true });
+      if (url === '/api/teams' && (!init?.method || init.method === 'GET')) return mockJsonResponse([{ id: 't1', name: 'Tým', createdAt: '2026-01-01' }]);
+      if (url === '/api/teams' && init?.method === 'POST') return mockJsonResponse({ accessToken: 'ta', refreshToken: 'tr', team: { id: 't2', name: 'New Team', createdAt: '2026-01-01' } });
+      return mockJsonResponse({});
+    });
+
+    expect((await storage.updateUser('u1', { name: 'Renamed' })).name).toBe('Renamed');
+    await storage.deleteUser('u1');
+    expect((await storage.createBankAccount('Jan', '1/0100', 'u1')).id).toBe('ba1');
+    expect((await storage.getSportConfigs())[0].minPlayers).toBe(6);
+
+    expect(await storage.getIssues()).toHaveLength(1);
+    expect((await storage.createIssue({ id: 'i2', title: 'New', description: '', tag: 'bug', authorId: 'u1', authorName: 'Jan' })).status).toBe('todo');
+    expect((await storage.updateIssue('i2', { status: 'done' })).status).toBe('done');
+    await storage.deleteIssue('i2');
+
+    expect((await storage.getTeams())[0].id).toBe('t1');
+    const createdTeam = await storage.createTeam('New Team', 'pw');
+    expect(createdTeam.team.id).toBe('t2');
+    expect(storage.getAccessToken()).toBe('ta');
+  });
+
+  it('falls back gracefully when GET endpoints fail in API mode', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fetchSpy.mockRejectedValue(new Error('Offline'));
+
+    expect(await storage.getUsers()).toEqual([]);
+    expect(await storage.getEvents()).toEqual([]);
+    expect(await storage.getBankAccounts()).toEqual([]);
+    expect((await storage.getSportConfigs()).length).toBeGreaterThan(0);
+    expect(await storage.getIssues()).toEqual([]);
+    expect((await storage.getTeams())[0].name).toBe('nahravame-si');
+
+    errSpy.mockRestore();
+  });
 });

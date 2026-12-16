@@ -19,12 +19,16 @@
     "backup": "tsx scripts/backup-db.ts",
     "restore": "tsx scripts/restore-db.ts",
     "compact": "tsx scripts/compact-past-events.ts",
-    "optimize:photos": "tsx scripts/optimize-prod-photos.ts"
+    "optimize:photos": "tsx scripts/optimize-prod-photos.ts",
+    "test:mutate:tier1": "stryker run --mutate \"utils/debt.ts,utils/iban.ts,utils/recurrence.ts,utils/teamBalancer.ts,utils/icalExport.ts,components/EventDetail/teamUtils.ts,types.ts\"",
+    "test:mutate:tier2": "stryker run --mutate \"services/statsEngine.ts,services/gamificationEngine.ts\"",
+    "test:mutate:tier3": "stryker run --mutate \"api/_utils/auth.ts,api/_utils/compactor.ts,api/attendance.ts,api/events.ts,api/auth.ts,api/users.ts,api/sport-configs.ts,api/stats.ts,api/cron/compact.ts\"",
+    "test:mutate:tier4": "stryker run --mutate \"services/storage.ts,services/useStatistics.ts,hooks/useCompactedStatistics.ts,components/EventDetail/hooks/useParticipants.ts,components/EventDetail/hooks/useTeamManagement.ts,components/EventDetail/hooks/useScoreTracking.ts\"",
+    "test:mutate:pr": "stryker run --incremental --since=origin/main"
   },
   "dependencies": {
     "@upstash/redis": "^1.41.1",
     "date-fns": "^4.4.0",
-    "jimp": "^2.2.0",
     "lucide-react": "^1.81.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -32,6 +36,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.2",
@@ -48,13 +54,14 @@
     "firebase": "^13.4.0",
     "globals": "^17.14.0",
     "husky": "^9.1.7",
+    "jimp": "^2.2.0",
     "jsdom": "^31.0.1",
     "lint-staged": "^17.6.2",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^8.4.0",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "@grpc/grpc-js": "^1.14.5",

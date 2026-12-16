@@ -166,4 +166,52 @@ describe('calculateDebts', () => {
     expect(debts[0].amount).toBe(250); // tenis: 500/2
     expect(debts[1].amount).toBe(500); // volejbal: 1000/2
   });
+
+  it('respects exact 2-day overdue boundary (diff === 1 skipped, diff === 2 included)', () => {
+    const events = [
+      makeEvent({
+        id: 'e-1day',
+        date: '2026-03-28', // 1 day ago (diff === 1)
+        totalCost: 400,
+        participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false }],
+      }),
+      makeEvent({
+        id: 'e-2days',
+        date: '2026-03-27', // 2 days ago (diff === 2)
+        totalCost: 400,
+        participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false }],
+      }),
+    ];
+    const debts = calculateDebts(events, user);
+    expect(debts).toHaveLength(1);
+    expect(debts[0].event.id).toBe('e-2days');
+    expect(debts[0].daysOverdue).toBe(2);
+    expect(debts[0].amount).toBe(400);
+  });
+
+  it('finds currentUser even when other participants appear first in the list', () => {
+    const events = [makeEvent({
+      date: '2026-03-20',
+      totalCost: 600,
+      participants: [
+        { userId: 'u2', name: 'Bob', status: 'joined', hasPaid: true },
+        { userId: 'u3', name: 'Carl', status: 'declined', hasPaid: false },
+        { userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false },
+      ],
+    })];
+    const debts = calculateDebts(events, user);
+    expect(debts).toHaveLength(1);
+    expect(debts[0].amount).toBe(300); // 600 / 2 joined
+  });
+
+  it('returns 0 amount when event totalCost is 0', () => {
+    const events = [makeEvent({
+      date: '2026-03-20',
+      totalCost: 0,
+      participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false }],
+    })];
+    const debts = calculateDebts(events, user);
+    expect(debts).toHaveLength(1);
+    expect(debts[0].amount).toBe(0);
+  });
 });
