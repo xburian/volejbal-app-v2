@@ -171,4 +171,50 @@ describe('EventBottomActionDock', () => {
       expect(declineBtn).toBeDisabled();
     });
   });
+
+  describe('Past event guard and Maybe secondary action', () => {
+    it('hides join/decline actions on past events while keeping payment button if unpaid', () => {
+      render(
+        <EventBottomActionDock
+          {...defaultProps}
+          isPastEvent={true}
+          isCurrentUserJoined={true}
+          hasPaid={false}
+          costPerPerson={250}
+        />
+      );
+
+      expect(screen.queryByTestId('action-dock-join')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('action-dock-decline')).not.toBeInTheDocument();
+      expect(screen.getByTestId('action-dock-pay')).toHaveTextContent('Zaplatit 250 Kč');
+    });
+
+    it('renders nothing on past events if already paid or not joined', () => {
+      const { container } = render(
+        <EventBottomActionDock
+          {...defaultProps}
+          isPastEvent={true}
+          isCurrentUserJoined={false}
+        />
+      );
+      expect(container.firstChild).toBeNull();
+    });
+
+    it('renders secondary Možná button on upcoming events when onMaybe is provided', async () => {
+      const user = userEvent.setup();
+      const onMaybe = vi.fn();
+      render(
+        <EventBottomActionDock
+          {...defaultProps}
+          isPastEvent={false}
+          isCurrentUserJoined={false}
+          onMaybe={onMaybe}
+        />
+      );
+
+      const maybeBtn = screen.getByTestId('action-dock-maybe');
+      await user.click(maybeBtn);
+      expect(onMaybe).toHaveBeenCalledTimes(1);
+    });
+  });
 });

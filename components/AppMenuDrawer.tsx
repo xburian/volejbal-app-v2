@@ -2,7 +2,7 @@ import React from 'react';
 import { User, Team } from '../types';
 import { 
   X, Settings, MessageSquarePlus, Info, Download, RefreshCw, 
-  Users, LogOut, Trophy, ChevronRight, Sparkles
+  Users, LogOut, Trophy, ChevronRight, Sparkles, Wallet
 } from 'lucide-react';
 
 export interface AppMenuDrawerProps {
@@ -12,6 +12,8 @@ export interface AppMenuDrawerProps {
   currentTeam?: Team | null;
   onOpenSettings: () => void;
   onOpenProfile?: () => void;
+  onOpenUnpaidOverview?: () => void;
+  unpaidPlayersCount?: number;
   onOpenIssues: () => void;
   onOpenChangelog: () => void;
   onExportICS: () => void;
@@ -28,6 +30,8 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
   currentTeam,
   onOpenSettings,
   onOpenProfile,
+  onOpenUnpaidOverview,
+  unpaidPlayersCount = 0,
   onOpenIssues,
   onOpenChangelog,
   onExportICS,
@@ -137,6 +141,32 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
                 </div>
                 <ChevronRight size={16} className="text-slate-300 group-hover:text-slate-500" />
               </button>
+
+              {onOpenUnpaidOverview && (
+                <button
+                  onClick={() => { onClose(); onOpenUnpaidOverview(); }}
+                  className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-slate-50 transition-colors text-left group"
+                  data-testid="menu-item-unpaid-overview"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-lg bg-red-50 text-red-600 group-hover:bg-red-100 transition-colors">
+                      <Wallet size={18} />
+                    </div>
+                    <div>
+                      <div className="font-semibold text-slate-800 text-sm flex items-center gap-2">
+                        <span>Přehled nezaplacených plateb</span>
+                        {unpaidPlayersCount > 0 && (
+                          <span className="text-[10px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full">
+                            {unpaidPlayersCount}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-400">Dlužníci za minulé akce a upomínky</div>
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="text-slate-300 group-hover:text-slate-500" />
+                </button>
+              )}
 
               <button
                 onClick={() => { onClose(); onOpenIssues(); }}

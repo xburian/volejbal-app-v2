@@ -1,15 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { SportEvent, BankAccount, maskAccountNumber } from '@/types.ts';
-import { Wallet, AlertTriangle, Check, Copy, ChevronDown } from 'lucide-react';
+import { Wallet, AlertTriangle, Check, Copy, ChevronDown, Users } from 'lucide-react';
 import * as QRCodeModule from 'react-qr-code';
+import type { EventPricing } from '@/utils/pricing';
+import { formatPaymentReminder } from '@/utils/shareSummary';
 
-// Safely resolve QRCode component — handles CJS/ESM interop differences
-// between Vite dev (esbuild) and production (Rollup) builds.
 const QRCode: React.ComponentType<any> =
-  (QRCodeModule as any).default?.render ? (QRCodeModule as any).default      // ESM: module.default is the component
-  : (QRCodeModule as any).QRCode?.render ? (QRCodeModule as any).QRCode      // Named export
-  : (QRCodeModule as any).default?.default?.render ? (QRCodeModule as any).default.default  // Double-wrapped
-  : (QRCodeModule as any).default ?? (QRCodeModule as any);                  // Fallback
+  (QRCodeModule as any).default?.render ? (QRCodeModule as any).default
+  : (QRCodeModule as any).QRCode?.render ? (QRCodeModule as any).QRCode
+  : (QRCodeModule as any).default?.default?.render ? (QRCodeModule as any).default.default
+  : (QRCodeModule as any).default ?? (QRCodeModule as any);
 
 interface PaymentSectionProps {
   event: SportEvent;
@@ -24,6 +24,9 @@ interface PaymentSectionProps {
   onCopyToClipboard: () => void;
   onBankAccountChange: (value: string) => void;
   multisportUsers?: { name: string }[];
+  pricing?: EventPricing;
+  currentUserHasMultisport?: boolean;
+  onOpenUnpaidOverview?: () => void;
 }
 
 export const PaymentSection: React.FC<PaymentSectionProps> = ({
@@ -39,12 +42,59 @@ export const PaymentSection: React.FC<PaymentSectionProps> = ({
   onCopyToClipboard,
   onBankAccountChange,
   multisportUsers = [],
-}) => (
+  pricing,
+  currentUserHasMultisport = false,
+  onOpenUnpaidOverview,
+}) => {
+  const [reminderCopied, setReminderCopied] = useState(false);
+
+  const unpaidCount =
+    (event.participants || []).filter(p => p.status === 'joined' && !p.hasPaid).length +
+    (event.guests || []).filter(g => g.status === 'joined' && !g.hasPaid).length;
+
+  const handleCopyReminder = async () => {
+    const text = formatPaymentReminder(event, costPerPerson, effectiveAccountNumber);
+    try {
+      await navigator.clipboard.writeText(text);
+      setReminderCopied(true);
+      setTimeout(() => setReminderCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
   <div className="bg-slate-50 p-6 rounded-xl border border-slate-200 h-fit">
-    <h3 className="text-lg font-semibold text-slate-700 mb-4 flex items-center gap-2">
-      <Wallet size={20} className="text-blue-600" />
-      Platební údaje
-    </h3>
+    <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+      <h3 className="text-lg font-semibold text-slate-700 flex items-center gap-2">
+        <Wallet size={20} className="text-blue-600" />
+        Platební údaje
+      </h3>
+      <div className="flex items-center gap-1.5">
+        {unpaidCount > 0 && (
+          <button
+            type="button"
+            onClick={handleCopyReminder}
+            data-testid="payment-copy-reminder-btn"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors cursor-pointer"
+          >
+            {reminderCopied ? <Check size={13} className="text-green-600" /> : <Copy size={13} />}
+            {reminderCopied ? 'Zkopírováno!' : 'Kopírovat upomínku'}
+          </button>
+        )}
+        {onOpenUnpaidOverview && (
+          <button
+            type="button"
+            onClick={onOpenUnpaidOverview}
+            data-testid="open-unpaid-overview-btn"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+          >
+            <Users size={13} />
+            Přehled dlužníků
+          </button>
+        )}
+      </div>
+    </div>
 
     <div className="space-y-4">
       {/* Bank Account Selector */}
@@ -105,8 +155,36 @@ export const PaymentSection: React.FC<PaymentSectionProps> = ({
       </div>
 
       <div className="bg-white p-4 rounded-lg border border-slate-200">
-        <p className="text-xs text-slate-500 uppercase tracking-wide mb-1">Částka na osobu</p>
-        <p className="text-3xl font-bold text-blue-600">{costPerPerson} Kč</p>
+        <p className="text-xs text-slate-500 uppercase tracking-wide mb-1">
+          {currentUserHasMultisport && pricing && pricing.multisportCostPerPerson !== pricing.regularCostPerPerson
+            ? 'Váš podíl (s MultiSport)'
+            : 'Částka na osobu'}
+        </p>
+        <p className="text-3xl font-bold text-blue-600" data-testid="payment-cost-per-person">
+          {costPerPerson} Kč
+        </p>
+
+        {pricing && pricing.totalDiscount > 0 && (
+          <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-600 space-y-0.5" data-testid="multisport-pricing-breakdown">
+            <div className="flex justify-between">
+              <span>MultiSport sleva ({pricing.multisportCount}×):</span>
+              <span className="font-semibold text-purple-700">-{pricing.totalDiscount} Kč</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Efektivní celková cena:</span>
+              <span className="font-semibold text-slate-800">{pricing.effectiveTotalCost} Kč</span>
+            </div>
+            {pricing.multisportCostPerPerson !== pricing.regularCostPerPerson && (
+              <div className="flex justify-between">
+                <span>Běžný podíl / MultiSport:</span>
+                <span className="font-semibold text-slate-800">
+                  {pricing.regularCostPerPerson} Kč / {pricing.multisportCostPerPerson} Kč
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         {multisportUsers.length > 0 && (
           <div className="relative group mt-2">
             <span className="inline-flex items-center gap-1 text-xs font-medium text-purple-700 bg-purple-50 border border-purple-200 px-2 py-1 rounded-full cursor-default">
@@ -147,5 +225,5 @@ export const PaymentSection: React.FC<PaymentSectionProps> = ({
       )}
     </div>
   </div>
-);
-
+  );
+};

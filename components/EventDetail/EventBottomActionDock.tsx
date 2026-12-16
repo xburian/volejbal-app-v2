@@ -4,13 +4,16 @@ import { QrCode, Loader2 } from 'lucide-react';
 export interface EventBottomActionDockProps {
   isCurrentUserJoined: boolean;
   isWaitlisted: boolean;
+  isMaybe?: boolean;
   isAtCapacity: boolean;
+  isPastEvent?: boolean;
   countJoined: number;
   maxPlayers: number;
   costPerPerson: number;
   hasPaid: boolean;
   isSaving?: boolean;
   onJoinOrWaitlist: () => void;
+  onMaybe?: () => void;
   onDecline: () => void;
   onGoToPayment: () => void;
 }
@@ -18,17 +21,43 @@ export interface EventBottomActionDockProps {
 export const EventBottomActionDock: React.FC<EventBottomActionDockProps> = ({
   isCurrentUserJoined,
   isWaitlisted,
+  isMaybe = false,
   isAtCapacity,
+  isPastEvent = false,
   countJoined,
   maxPlayers,
   costPerPerson,
   hasPaid,
   isSaving = false,
   onJoinOrWaitlist,
+  onMaybe,
   onDecline,
   onGoToPayment,
 }) => {
   const isRegistered = isCurrentUserJoined || isWaitlisted;
+
+  // On past events, hide Join/Decline/Maybe actions; keep Payment button only if user joined & unpaid
+  if (isPastEvent) {
+    if (!isCurrentUserJoined || hasPaid) return null;
+    return (
+      <div
+        data-testid="event-bottom-action-dock"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 shadow-[0_-8px_25px_rgba(0,0,0,0.08)] px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+12px)] transition-all"
+      >
+        <button
+          type="button"
+          data-testid="action-dock-pay"
+          onClick={onGoToPayment}
+          className="w-full h-12 px-4 rounded-2xl font-bold flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/20 active:scale-[0.98] transition-all cursor-pointer"
+        >
+          <QrCode size={18} className="text-white" />
+          <span className="text-sm font-bold whitespace-nowrap">
+            Zaplatit {costPerPerson} Kč
+          </span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -36,51 +65,68 @@ export const EventBottomActionDock: React.FC<EventBottomActionDockProps> = ({
       className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 shadow-[0_-8px_25px_rgba(0,0,0,0.08)] px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+12px)] transition-all"
     >
       {!isRegistered ? (
-        !isAtCapacity ? (
-          <button
-            type="button"
-            data-testid="action-dock-join"
-            onClick={onJoinOrWaitlist}
-            disabled={isSaving}
-            className="w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 text-white h-12 rounded-2xl font-bold flex items-center justify-between px-5 active:scale-[0.98] shadow-md shadow-blue-500/20 disabled:opacity-50 transition-all cursor-pointer"
-          >
-            <span className="flex items-center gap-2">
-              {isSaving ? (
-                <>
-                  <Loader2 size={18} className="animate-spin" />
-                  <span>Ukládání...</span>
-                </>
-              ) : (
-                <span>🏐 Jdu hrát</span>
-              )}
-            </span>
-            <span className="bg-white/20 px-2.5 py-0.5 rounded-full text-xs font-semibold backdrop-blur-xs">
-              {countJoined}/{maxPlayers} hráčů
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-testid="action-dock-join"
-            onClick={onJoinOrWaitlist}
-            disabled={isSaving}
-            className="w-full bg-gradient-to-r from-amber-500 to-amber-600 text-white h-12 rounded-2xl font-bold flex items-center justify-between px-5 active:scale-[0.98] shadow-md shadow-amber-500/20 disabled:opacity-50 transition-all cursor-pointer"
-          >
-            <span className="flex items-center gap-2">
-              {isSaving ? (
-                <>
-                  <Loader2 size={18} className="animate-spin" />
-                  <span>Ukládání...</span>
-                </>
-              ) : (
-                <span>⏳ Na čekací listinu</span>
-              )}
-            </span>
-            <span className="bg-black/20 px-2.5 py-0.5 rounded-full text-xs font-semibold">
-              {countJoined}/{maxPlayers} plno
-            </span>
-          </button>
-        )
+        <div className="flex items-center gap-2 w-full">
+          {!isAtCapacity ? (
+            <button
+              type="button"
+              data-testid="action-dock-join"
+              onClick={onJoinOrWaitlist}
+              disabled={isSaving}
+              className="flex-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 text-white h-12 rounded-2xl font-bold flex items-center justify-between px-4 active:scale-[0.98] shadow-md shadow-blue-500/20 disabled:opacity-50 transition-all cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                {isSaving ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" />
+                    <span>Ukládání...</span>
+                  </>
+                ) : (
+                  <span>🏐 Jdu hrát</span>
+                )}
+              </span>
+              <span className="bg-white/20 px-2.5 py-0.5 rounded-full text-xs font-semibold backdrop-blur-xs">
+                {countJoined}/{maxPlayers} hráčů
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="action-dock-join"
+              onClick={onJoinOrWaitlist}
+              disabled={isSaving}
+              className="flex-1 bg-gradient-to-r from-amber-500 to-amber-600 text-white h-12 rounded-2xl font-bold flex items-center justify-between px-4 active:scale-[0.98] shadow-md shadow-amber-500/20 disabled:opacity-50 transition-all cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                {isSaving ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" />
+                    <span>Ukládání...</span>
+                  </>
+                ) : (
+                  <span>⏳ Na čekací listinu</span>
+                )}
+              </span>
+              <span className="bg-black/20 px-2.5 py-0.5 rounded-full text-xs font-semibold">
+                {countJoined}/{maxPlayers} plno
+              </span>
+            </button>
+          )}
+          {onMaybe && (
+            <button
+              type="button"
+              data-testid="action-dock-maybe"
+              onClick={onMaybe}
+              disabled={isSaving}
+              className={`h-12 px-3.5 rounded-2xl font-bold text-xs border transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 shrink-0 ${
+                isMaybe
+                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-amber-50'
+              }`}
+            >
+              ? Možná
+            </button>
+          )}
+        </div>
       ) : (
         <div className="flex items-center gap-2.5 w-full">
           {/* Status card */}

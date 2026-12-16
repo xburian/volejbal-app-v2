@@ -13,6 +13,10 @@ vi.mock('../services/storage', () => ({
   updateUser: vi.fn(),
   uploadUserPhoto: vi.fn(),
   deleteUserPhoto: vi.fn(),
+  updateEvent: vi.fn(),
+  addEventComment: vi.fn(),
+  deleteEventComment: vi.fn(),
+  addEventKudos: vi.fn(),
 }));
 
 // Mock clipboard API
@@ -2003,6 +2007,224 @@ describe('EventDetail Component', () => {
           participants: eventWithUnpaid.participants,
         })
       );
+    });
+  });
+
+  describe('PR 3 Product Value Features in EventDetail', () => {
+    it('renders event.description and allows inline editing', async () => {
+      const user = userEvent.setup();
+      const descEvent: SportEvent = {
+        ...mockEvent,
+        date: '2099-05-10',
+        description: 'Vstup bočním vchodem',
+      };
+
+      render(
+        <EventDetail
+          event={descEvent}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      expect(screen.getByTestId('event-description-text')).toHaveTextContent('Vstup bočním vchodem');
+      await user.click(screen.getByTestId('edit-description-btn'));
+      const input = screen.getByTestId('edit-description-input');
+      await user.clear(input);
+      await user.type(input, 'Nová poznámka');
+      await user.click(screen.getByTestId('save-description-btn'));
+
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ description: 'Nová poznámka' })
+      );
+    });
+
+    it('copies share invite to clipboard when Sdílet button is clicked', async () => {
+      const user = userEvent.setup();
+      const writeSpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+      render(
+        <EventDetail
+          event={{ ...mockEvent, date: '2099-05-10' }}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      await user.click(screen.getByTestId('share-event-btn'));
+      await waitFor(() => {
+        expect(writeSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Test Volleyball')
+        );
+      });
+    });
+
+    it('allows adding a proxy player and a "+ Host" guest, and safely clicking guest in TeamSection', async () => {
+      const user = userEvent.setup();
+      const allUsers: User[] = [
+        mockCurrentUser,
+        { id: 'user2', name: 'Jan Novák' },
+        { id: 'user4', name: 'Karel Dvořák' },
+      ];
+      const eventWithGuestInTeam: SportEvent = {
+        ...mockEvent,
+        date: '2099-05-10',
+        guests: [
+          {
+            id: 'guest_1',
+            name: 'Honza +1',
+            invitedByUserId: 'user1',
+            invitedByName: 'Test User',
+            status: 'joined',
+            hasPaid: false,
+            createdAt: 1000,
+          },
+        ],
+        teams: [
+          [{ userId: 'user1', name: 'Test User' }, { userId: 'guest_1', name: 'Honza +1 (Host)' }],
+          [{ userId: 'user2', name: 'Jan Novák' }],
+        ],
+      };
+
+      render(
+        <EventDetail
+          event={eventWithGuestInTeam}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          allUsers={allUsers}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      // Clicking guest in TeamSection should NOT open PublicPlayerModal
+      await user.click(screen.getByTestId('team-player-guest_1'));
+      expect(screen.queryByTestId('public-player-modal')).not.toBeInTheDocument();
+
+      // Add proxy player Karel Dvořák
+      await user.click(screen.getByTestId('add-proxy-player-btn'));
+      await user.click(screen.getByTestId('proxy-pick-user-user4'));
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          participants: expect.arrayContaining([
+            expect.objectContaining({ userId: 'user4', name: 'Karel Dvořák', status: 'joined' }),
+          ]),
+        })
+      );
+
+      // Add guest
+      await user.click(screen.getByTestId('add-guest-btn'));
+      await user.type(screen.getByTestId('guest-name-input'), 'Nový Host');
+      await user.click(screen.getByTestId('guest-submit-btn'));
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          guests: expect.arrayContaining([
+            expect.objectContaining({ name: 'Nový Host', status: 'joined' }),
+          ]),
+        })
+      );
+    });
+
+    it('supports tap-to-swap manual team editing and disables when winningTeam is set', async () => {
+      const user = userEvent.setup();
+      render(
+        <EventDetail
+          event={{ ...mockEvent, date: '2099-05-10' }}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      await user.click(screen.getByTestId('toggle-swap-teams-btn'));
+      expect(screen.getByTestId('swap-mode-hint')).toBeInTheDocument();
+
+      await user.click(screen.getByTestId('team-player-user1'));
+      await user.click(screen.getByTestId('team-player-user2'));
+
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          teams: [
+            [{ userId: 'user2', name: 'Jan Novák' }],
+            [{ userId: 'user1', name: 'Test User' }],
+          ],
+        })
+      );
+    });
+
+    it('orders waitlist FIFO by waitlistedAt and displays MultiSport pricing breakdown', () => {
+      const msUser: User = { ...mockCurrentUser, hasMultisportCard: true };
+      const msEvent: SportEvent = {
+        ...mockEvent,
+        date: '2099-05-10',
+        totalCost: 1000,
+        multisportDiscount: 100,
+        multisportMode: 'holder',
+        participants: [
+          { userId: 'user1', name: 'Test User', status: 'joined', hasPaid: false },
+          { userId: 'user2', name: 'Jan Novák', status: 'joined', hasPaid: true },
+          { userId: 'user3', name: 'Pozdější', status: 'waitlist', hasPaid: false, waitlistedAt: 2000 },
+          { userId: 'user4', name: 'Dřívější', status: 'waitlist', hasPaid: false, waitlistedAt: 1000 },
+        ],
+      };
+
+      render(
+        <EventDetail
+          event={msEvent}
+          currentUser={msUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          allUsers={[msUser, { id: 'user2', name: 'Jan Novák' }]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      // Waitlist FIFO order: Dřívější (waitlistedAt 1000) before Pozdější (waitlistedAt 2000)
+      const wlSection = screen.getByTestId('waitlist-section');
+      const items = within(wlSection).getAllByTestId(/^waitlist-item-/);
+      expect(items[0]).toHaveAttribute('data-testid', 'waitlist-item-user4');
+      expect(items[1]).toHaveAttribute('data-testid', 'waitlist-item-user3');
+
+      // MultiSport pricing breakdown & user1's discounted share (500 - 100 = 400 Kč)
+      expect(screen.getByTestId('multisport-pricing-breakdown')).toBeInTheDocument();
+      expect(screen.getByTestId('payment-cost-per-person')).toHaveTextContent('400 Kč');
+    });
+
+    it('renders 1-tap Kudos buttons for teammates on past events', async () => {
+      const user = userEvent.setup();
+      vi.mocked(storage.addEventKudos).mockResolvedValue(undefined);
+
+      render(
+        <EventDetail
+          event={mockEvent}
+          currentUser={mockCurrentUser}
+          onUpdate={mockOnUpdate}
+          bankAccounts={[]}
+          sportConfigs={DEFAULT_SPORT_CONFIGS}
+          allEvents={[]}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      expect(screen.getByTestId('kudos-section')).toBeInTheDocument();
+      await user.click(screen.getByTestId('kudos-btn-user2-🎯 Nahrávky'));
+      await waitFor(() => {
+        expect(storage.addEventKudos).toHaveBeenCalledWith('event1', 'user2', 'user1', '🎯 Nahrávky');
+      });
     });
   });
 });

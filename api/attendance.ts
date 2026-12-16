@@ -23,7 +23,60 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return res.status(401).json({ error: 'Neautorizováno. Přihlaste se prosím k týmu.' });
     }
 
-    const { eventId, userId, userIds, status, hasPaid } = req.body;
+    const { eventId, eventIds, userId, userIds, status, hasPaid, waitlistedAt, promotedAt } = req.body;
+
+    // Bulk payment update mode across multiple events for a single user
+    if (userId && Array.isArray(eventIds)) {
+      if (eventIds.length === 0 || typeof hasPaid !== 'boolean') {
+        return res.status(400).json({ error: 'userId, non-empty eventIds array, and boolean hasPaid are required' });
+      }
+
+      const now = Date.now();
+      let updatedCount = 0;
+
+      for (const eid of eventIds) {
+        if (!eid) continue;
+        const rawEvent = await redis.get(`event:${eid}`);
+        const event = rawEvent ? (typeof rawEvent === 'string' ? JSON.parse(rawEvent) : rawEvent) : null;
+        const attendanceKeys = (await redis.smembers(`attendance:event:${eid}`)) || [];
+        const isCompacted = Boolean(event?.isCompacted || (event?.participants?.length > 0 && attendanceKeys.length === 0));
+
+        if (isCompacted && event) {
+          event.participants = (event.participants || []).map((p: any) =>
+            p.userId === userId ? { ...p, hasPaid } : p
+          );
+          await redis.set(`event:${eid}`, JSON.stringify(event));
+          updatedCount++;
+          continue;
+        }
+
+        const compositeKey = `${eid}_${userId}`;
+        const existing: any = await redis.get(`attendance:${compositeKey}`);
+        const parsed = existing ? (typeof existing === 'string' ? JSON.parse(existing) : existing) : {};
+        const effectiveStatus = parsed.status || 'joined';
+        const firstJoinedAt = effectiveStatus === 'joined'
+          ? (parsed.firstJoinedAt || (parsed.status === 'joined' && parsed.timestamp ? parsed.timestamp : now))
+          : parsed.firstJoinedAt;
+
+        const record = {
+          ...parsed,
+          eventId: eid,
+          userId,
+          status: effectiveStatus,
+          hasPaid,
+          timestamp: now,
+          firstJoinedAt,
+        };
+
+        await redis.set(`attendance:${compositeKey}`, JSON.stringify(record));
+        await redis.sadd(`attendance:event:${eid}`, compositeKey);
+        await redis.sadd(`attendance:user:${userId}`, compositeKey);
+        updatedCount++;
+      }
+
+      await redis.del(`team:${authTeam.teamId}:stats`);
+      return res.status(200).json({ success: true, updatedCount });
+    }
 
     // Bulk payment update mode
     if (Array.isArray(userIds)) {
@@ -90,13 +143,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (isCompacted && event) {
       // Event is compacted — update embedded participant directly in event object
       let found = false;
+      const now = Date.now();
+      const nextWaitlistedAt = status === 'waitlist' ? (waitlistedAt ?? undefined) : undefined;
       const updatedParticipants = (event.participants || []).map((p: any) => {
         if (p.userId === userId) {
           found = true;
+          const resolvedWaitlistedAt = status === 'waitlist' ? (nextWaitlistedAt ?? p.waitlistedAt ?? now) : undefined;
+          const resolvedPromotedAt = promotedAt !== undefined
+            ? (promotedAt === null ? undefined : promotedAt)
+            : (status === 'declined' || status === 'maybe' ? undefined : p.promotedAt);
           return {
             ...p,
             status,
             hasPaid: hasPaid ?? p.hasPaid ?? false,
+            ...(resolvedWaitlistedAt !== undefined ? { waitlistedAt: resolvedWaitlistedAt } : { waitlistedAt: undefined }),
+            ...(resolvedPromotedAt !== undefined ? { promotedAt: resolvedPromotedAt } : { promotedAt: undefined }),
           };
         }
         return p;
@@ -111,6 +172,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           photoUrl: user?.photoUrl,
           status,
           hasPaid: hasPaid ?? false,
+          ...(status === 'waitlist' ? { waitlistedAt: waitlistedAt ?? now } : {}),
+          ...(promotedAt ? { promotedAt } : {}),
         });
       }
 
@@ -128,17 +191,28 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const parsed = existing ? (typeof existing === 'string' ? JSON.parse(existing) : existing) : {};
 
     // Preserve firstJoinedAt immutable when user joined
+    const now = Date.now();
     const firstJoinedAt = status === 'joined'
-      ? (parsed.firstJoinedAt || (parsed.status === 'joined' && parsed.timestamp ? parsed.timestamp : Date.now()))
+      ? (parsed.firstJoinedAt || (parsed.status === 'joined' && parsed.timestamp ? parsed.timestamp : now))
       : parsed.firstJoinedAt;
+
+    const resolvedWaitlistedAt = status === 'waitlist'
+      ? (waitlistedAt ?? parsed.waitlistedAt ?? now)
+      : undefined;
+
+    const resolvedPromotedAt = promotedAt !== undefined
+      ? (promotedAt === null ? undefined : promotedAt)
+      : (status === 'declined' || status === 'maybe' ? undefined : parsed.promotedAt);
 
     const record = {
       eventId,
       userId,
       status,
       hasPaid: hasPaid ?? parsed.hasPaid ?? false,
-      timestamp: Date.now(),
+      timestamp: now,
       firstJoinedAt,
+      ...(resolvedWaitlistedAt !== undefined ? { waitlistedAt: resolvedWaitlistedAt } : {}),
+      ...(resolvedPromotedAt !== undefined ? { promotedAt: resolvedPromotedAt } : {}),
       kudosReceived: parsed.kudosReceived,
     };
 

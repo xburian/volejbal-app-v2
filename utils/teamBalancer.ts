@@ -1,4 +1,4 @@
-import { SportEvent, Participant, TeamMember, GameRound } from '../types';
+import { SportEvent, Participant, TeamMember, GameRound, PlayerPosition } from '../types';
 
 export interface PlayerRating {
   userId: string;
@@ -105,7 +105,8 @@ export function computePlayerRatings(
 
   // Build raw ratings for each player in the current list
   const rawRatings: PlayerRating[] = players.map(p => {
-    const s = statsMap.get(p.userId);
+    const isGuest = p.userId.startsWith('guest_');
+    const s = isGuest ? undefined : statsMap.get(p.userId);
     const played = s?.played ?? 0;
     const won = s?.won ?? 0;
     const winRate = played > 0 ? won / played : 0;
@@ -119,7 +120,7 @@ export function computePlayerRatings(
       winRate,
       setWinRatio,
       effectiveRating: 0, // computed below
-      hasEnoughData: played >= minGamesThreshold,
+      hasEnoughData: !isGuest && played >= minGamesThreshold,
     };
   });
 
@@ -331,6 +332,55 @@ export function randomPartitionBalance(
  *
  * Returns `null` if there aren't enough players for two teams.
  */
+/**
+ * Softly ensure setters are split across both teams when >= 2 setters play.
+ */
+function balanceSetters(
+  teams: [TeamMember[], TeamMember[]],
+  ratings: PlayerRating[],
+  userPositions?: Record<string, PlayerPosition>,
+): [TeamMember[], TeamMember[]] {
+  if (!userPositions) return teams;
+
+  const isSetter = (id: string) => userPositions[id] === 'setter';
+  const totalSetters = [...teams[0], ...teams[1]].filter(m => isSetter(m.userId)).length;
+  if (totalSetters < 2) return teams;
+
+  const t0 = [...teams[0]];
+  const t1 = [...teams[1]];
+  const s0 = t0.filter(m => isSetter(m.userId));
+  const s1 = t1.filter(m => isSetter(m.userId));
+
+  if (s0.length > 0 && s1.length > 0) return [t0, t1];
+
+  const ratingMap = new Map(ratings.map(r => [r.userId, r.effectiveRating]));
+  const heavyTeam = s0.length >= 2 ? t0 : t1;
+  const lightTeam = s0.length >= 2 ? t1 : t0;
+
+  // Find a non-setter in lightTeam and a setter in heavyTeam with closest ratings
+  let bestPair: { heavyIdx: number; lightIdx: number; diff: number } | null = null;
+  for (let i = 0; i < heavyTeam.length; i++) {
+    if (!isSetter(heavyTeam[i].userId)) continue;
+    const rHeavy = ratingMap.get(heavyTeam[i].userId) ?? 0.5;
+    for (let j = 0; j < lightTeam.length; j++) {
+      if (isSetter(lightTeam[j].userId)) continue;
+      const rLight = ratingMap.get(lightTeam[j].userId) ?? 0.5;
+      const diff = Math.abs(rHeavy - rLight);
+      if (!bestPair || diff < bestPair.diff) {
+        bestPair = { heavyIdx: i, lightIdx: j, diff };
+      }
+    }
+  }
+
+  if (bestPair) {
+    const tmp = heavyTeam[bestPair.heavyIdx];
+    heavyTeam[bestPair.heavyIdx] = lightTeam[bestPair.lightIdx];
+    lightTeam[bestPair.lightIdx] = tmp;
+  }
+
+  return [t0, t1];
+}
+
 export function balanceTeams(
   players: Participant[],
   allEvents: SportEvent[],
@@ -343,6 +393,8 @@ export function balanceTeams(
     maxAttempts?: number;
     /** Force a specific strategy (default: rotate through all) */
     strategy?: BalancingStrategy;
+    /** Optional player positions for soft setter splitting */
+    userPositions?: Record<string, PlayerPosition>;
   } = { teamSize: null },
 ): [TeamMember[], TeamMember[]] | null {
   const {
@@ -351,6 +403,7 @@ export function balanceTeams(
     previousTeams,
     maxAttempts = 12,
     strategy,
+    userPositions,
   } = options;
 
   const minPlayers = teamSize !== null ? teamSize * 2 : 2;
@@ -377,6 +430,8 @@ export function balanceTeams(
         break;
     }
 
+    candidate = balanceSetters(candidate, ratings, userPositions);
+
     if (!bestCandidate) bestCandidate = candidate; // eslint-disable-line no-useless-assignment
 
     // If no previous teams to avoid, return first result
@@ -394,6 +449,22 @@ export function balanceTeams(
   // If all attempts produced the same as previous (e.g. only 2 players),
   // return it anyway
   return bestCandidate;
+}
+
+/**
+ * Compute team balance percentage (0-100) from average team ratings.
+ */
+export function computeTeamBalancePercent(
+  teams: [TeamMember[], TeamMember[]],
+  allEvents: SportEvent[],
+  players: Participant[],
+): number {
+  if (!teams || teams.length < 2 || teams[0].length === 0 || teams[1].length === 0) return 100;
+  const ratings = computePlayerRatings(allEvents, players);
+  const avg0 = teamRating(teams[0], ratings) / teams[0].length;
+  const avg1 = teamRating(teams[1], ratings) / teams[1].length;
+  const diff = Math.abs(avg0 - avg1);
+  return Math.max(0, Math.min(100, Math.round((1 - diff) * 100)));
 }
 
 /**

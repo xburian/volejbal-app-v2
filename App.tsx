@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { SportEvent, SportType, User } from './types';
+import React, { useState, useEffect, useMemo } from 'react';
+import { SportEvent, SportType, User, resolveSportConfig } from './types';
 import * as storage from './services/storage';
 import { CalendarView } from './components/CalendarView';
 import { EventDetail } from './components/EventDetail';
@@ -7,6 +7,7 @@ import { EventList } from './components/EventList';
 import { CreateEventModal } from './components/CreateEventModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { UnpaidBanner } from './components/UnpaidBanner';
+import { UnpaidOverviewModal } from './components/UnpaidOverviewModal';
 import { LoginScreen } from './components/LoginScreen';
 import { TeamLoginScreen } from './components/TeamLoginScreen';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -23,9 +24,24 @@ import { PlayerDashboard } from './components/PlayerDashboard/PlayerDashboard';
 import { usePersistedAuth } from './hooks/usePersistedAuth';
 import { useUrlState } from './hooks/useUrlState';
 import { useDataLoading } from './hooks/useDataLoading';
-import { Calendar as CalendarIcon, Trophy, Loader2, Settings, BarChart3, RefreshCw, Menu, User as UserIcon } from 'lucide-react';
-import { isSameDay, startOfDay } from 'date-fns';
+import { Calendar as CalendarIcon, Trophy, Loader2, Settings, BarChart3, RefreshCw, Menu, User as UserIcon, Sparkles, X } from 'lucide-react';
+import { isSameDay, startOfDay, format } from 'date-fns';
+import { cs } from 'date-fns/locale';
 import { downloadICS } from './utils/icalExport';
+import { applyAttendanceChange } from './utils/attendance';
+import { computeTeamUnpaidSummary } from './utils/debt';
+
+const LS_DISMISSED_PROMOTIONS = 'dismissed_promotions_v1';
+
+function readDismissedPromotions(): string[] {
+  try {
+    const raw = localStorage.getItem(LS_DISMISSED_PROMOTIONS);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 const App: React.FC = () => {
   const { currentTeam, currentUser, loginTeam, logoutTeam, login, logout, updateUser } = usePersistedAuth();
@@ -44,9 +60,13 @@ const App: React.FC = () => {
   const [showProfile, setShowProfile] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [showIssueDrawer, setShowIssueDrawer] = useState(false);
+  const [showUnpaidOverview, setShowUnpaidOverview] = useState(false);
   const [isAppMenuOpen, setIsAppMenuOpen] = useState(false);
   const [sportFilter, setSportFilter] = useState<SportType | null>(null);
   const [manualRefreshStatus, setManualRefreshStatus] = useState<ReloadToastStatus>('idle');
+  const [detailInitialTab, setDetailInitialTab] = useState<'roster' | 'game' | 'payment' | undefined>(undefined);
+  const [savingRsvpEventIds, setSavingRsvpEventIds] = useState<Set<string>>(new Set());
+  const [dismissedPromotions, setDismissedPromotions] = useState<string[]>(() => readDismissedPromotions());
 
   // Auto-select first upcoming event
   useEffect(() => {
@@ -98,8 +118,16 @@ const App: React.FC = () => {
     } catch {
       // ignore storage errors
     }
-    setMobileView('profile');
-    setShowProfile(true);
+    const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const hasExplicitEvent = searchParams?.has('event') ?? false;
+    const hasExplicitView = searchParams?.has('view') ?? false;
+    if (hasExplicitEvent) {
+      setShowProfile(false);
+      setMobileView('detail');
+    } else if (!hasExplicitView) {
+      setMobileView('profile');
+      setShowProfile(true);
+    }
     setShowStats(false);
     setShowChangelog(false);
   };
@@ -222,12 +250,117 @@ const App: React.FC = () => {
   };
 
   const handleMobileEventSelect = (eventId: string) => {
+    setDetailInitialTab(undefined);
     setSelectedEventId(eventId);
     setShowProfile(false);
     setShowStats(false);
     setShowChangelog(false);
     setMobileView('detail');
   };
+
+  const handleSelectEventWithTab = (eventId: string, initialTab?: 'roster' | 'game' | 'payment') => {
+    setDetailInitialTab(initialTab);
+    setSelectedEventId(eventId);
+    setShowProfile(false);
+    setShowStats(false);
+    setShowChangelog(false);
+    setMobileView('detail');
+  };
+
+  const handleMarkMyDebtsPaid = async (eventIds: string[]) => {
+    if (!currentUser || eventIds.length === 0) return;
+    await storage.markUserEventsPaid(currentUser.id, eventIds, true);
+    await loadEvents(true);
+  };
+
+  const handleMarkUserEventsPaid = async (userId: string, eventIds: string[]) => {
+    await storage.markUserEventsPaid(userId, eventIds, true);
+    await loadEvents(true);
+  };
+
+  const handleQuickRsvp = async (eventId: string, status: 'joined' | 'declined') => {
+    if (!currentUser) return;
+    const event = events.find(e => e.id === eventId);
+    if (!event) return;
+
+    const sportConfig = resolveSportConfig(event.sportType, sportConfigs);
+    const result = applyAttendanceChange({
+      event,
+      userId: currentUser.id,
+      targetUser: currentUser,
+      status,
+      sportConfig,
+    });
+
+    setSavingRsvpEventIds(prev => new Set(prev).add(eventId));
+    try {
+      const extra: { waitlistedAt?: number; promotedAt?: number | null } = {};
+      if (result.waitlistedAt !== undefined) extra.waitlistedAt = result.waitlistedAt;
+      if (result.effectiveStatus === 'declined' || result.effectiveStatus === 'maybe') {
+        extra.promotedAt = null;
+      }
+
+      await storage.updateAttendance(
+        eventId,
+        currentUser.id,
+        result.effectiveStatus,
+        undefined,
+        Object.keys(extra).length > 0 ? extra : undefined,
+      );
+
+      if (result.promotedParticipant) {
+        await storage
+          .updateAttendance(
+            eventId,
+            result.promotedParticipant.userId,
+            'joined',
+            undefined,
+            { promotedAt: result.promotedParticipant.promotedAt },
+          )
+          .catch(() => {});
+      }
+
+      if (result.updatedEvent.teams !== event.teams) {
+        await updateEvent(result.updatedEvent);
+      } else {
+        await loadEvents(true);
+      }
+    } finally {
+      setSavingRsvpEventIds(prev => {
+        const next = new Set(prev);
+        next.delete(eventId);
+        return next;
+      });
+    }
+  };
+
+  const handleDismissPromotion = (eventId: string) => {
+    setDismissedPromotions(prev => {
+      const next = prev.includes(eventId) ? prev : [...prev, eventId];
+      try {
+        localStorage.setItem(LS_DISMISSED_PROMOTIONS, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const promotedEvents = useMemo(() => {
+    if (!currentUser) return [];
+    const today = startOfDay(new Date());
+    return events.filter(e => {
+      if (dismissedPromotions.includes(e.id)) return false;
+      if (new Date(e.date) < today) return false;
+      const p = e.participants?.find(part => part.userId === currentUser.id);
+      return Boolean(p && p.status === 'joined' && p.promotedAt);
+    });
+  }, [currentUser, events, dismissedPromotions]);
+
+  const unpaidPlayersCount = useMemo(() => {
+    if (!currentUser || events.length === 0) return 0;
+    return computeTeamUnpaidSummary(events, users, sportConfigs).length;
+  }, [currentUser, events, users, sportConfigs]);
 
   const handleMobileNavigate = (view: MobileView) => {
     setShowStats(view === 'stats');
@@ -286,7 +419,42 @@ const App: React.FC = () => {
           onOpenMenu={() => setIsAppMenuOpen(true)}
         />
 
-        {mobileView === 'calendar' && <UnpaidBanner debts={unpaidDebts} />}
+        {mobileView === 'calendar' && (
+          <UnpaidBanner
+            debts={unpaidDebts}
+            bankAccounts={bankAccounts}
+            onSelectEvent={handleSelectEventWithTab}
+            onMarkDebtsPaid={handleMarkMyDebtsPaid}
+          />
+        )}
+
+        {mobileView === 'calendar' && promotedEvents.length > 0 && (
+          <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-3 space-y-1.5" data-testid="waitlist-promotion-banner">
+            {promotedEvents.map(ev => (
+              <div key={ev.id} className="flex items-center justify-between gap-2 text-xs text-emerald-900">
+                <button
+                  type="button"
+                  onClick={() => handleSelectEventWithTab(ev.id)}
+                  className="flex items-center gap-2 text-left font-semibold hover:underline cursor-pointer min-w-0"
+                >
+                  <Sparkles size={14} className="text-emerald-600 shrink-0" />
+                  <span className="truncate">
+                    Uvolnilo se místo! Jsi přihlášen(a) z čekačky na {ev.title} ({format(new Date(ev.date), 'd. M.', { locale: cs })}).
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDismissPromotion(ev.id)}
+                  data-testid={`dismiss-promotion-${ev.id}`}
+                  className="p-1 text-emerald-600 hover:text-emerald-900 rounded cursor-pointer shrink-0"
+                  title="Zavřít oznámení"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Mobile: Calendar View */}
         {mobileView === 'calendar' && (
@@ -312,6 +480,10 @@ const App: React.FC = () => {
               sportConfigs={sportConfigs}
               sportFilter={sportFilter}
               onSportFilterChange={setSportFilter}
+              currentUser={currentUser}
+              allUsers={users}
+              onQuickRsvp={handleQuickRsvp}
+              savingRsvpEventIds={savingRsvpEventIds}
             />
           </div>
         )}
@@ -328,8 +500,10 @@ const App: React.FC = () => {
                   sportConfigs={sportConfigs}
                   allEvents={events}
                   allUsers={users}
+                  initialTab={detailInitialTab}
                   onUpdate={updateEvent}
                   onDelete={handleRequestDelete}
+                  onOpenUnpaidOverview={() => setShowUnpaidOverview(true)}
                 />
               </ErrorBoundary>
             ) : (
@@ -494,7 +668,39 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        <UnpaidBanner debts={unpaidDebts} />
+        <UnpaidBanner
+          debts={unpaidDebts}
+          bankAccounts={bankAccounts}
+          onSelectEvent={handleSelectEventWithTab}
+          onMarkDebtsPaid={handleMarkMyDebtsPaid}
+        />
+
+        {promotedEvents.length > 0 && (
+          <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2.5 space-y-1.5" data-testid="desktop-waitlist-promotion-banner">
+            {promotedEvents.map(ev => (
+              <div key={ev.id} className="flex items-center justify-between gap-2 text-xs text-emerald-900">
+                <button
+                  type="button"
+                  onClick={() => handleSelectEventWithTab(ev.id)}
+                  className="flex items-center gap-1.5 text-left font-semibold hover:underline cursor-pointer min-w-0"
+                >
+                  <Sparkles size={13} className="text-emerald-600 shrink-0" />
+                  <span className="truncate">
+                    Přesunuto z čekačky: {ev.title} ({format(new Date(ev.date), 'd. M.', { locale: cs })})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDismissPromotion(ev.id)}
+                  className="p-1 text-emerald-600 hover:text-emerald-900 rounded cursor-pointer shrink-0"
+                  title="Zavřít oznámení"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="p-4 overflow-y-auto custom-scrollbar flex-1">
           <div className="mb-6">
@@ -511,6 +717,7 @@ const App: React.FC = () => {
             selectedEventId={selectedEventId}
             selectedDate={selectedDate}
             onSelectEvent={id => {
+              setDetailInitialTab(undefined);
               setSelectedEventId(id);
               setShowProfile(false);
               setShowStats(false);
@@ -522,6 +729,10 @@ const App: React.FC = () => {
             sportConfigs={sportConfigs}
             sportFilter={sportFilter}
             onSportFilterChange={setSportFilter}
+            currentUser={currentUser}
+            allUsers={users}
+            onQuickRsvp={handleQuickRsvp}
+            savingRsvpEventIds={savingRsvpEventIds}
           />
         </div>
       </div>
@@ -543,7 +754,18 @@ const App: React.FC = () => {
           <StatsPage events={events} currentUser={currentUser} isLoading={isLoading} onClose={() => setShowStats(false)} sportConfigs={sportConfigs} />
         ) : selectedEvent ? (
           <ErrorBoundary fallbackMessage="Chyba při zobrazení detailu události">
-            <EventDetail event={selectedEvent} currentUser={currentUser} bankAccounts={bankAccounts} sportConfigs={sportConfigs} allEvents={events} allUsers={users} onUpdate={updateEvent} onDelete={handleRequestDelete} />
+            <EventDetail
+              event={selectedEvent}
+              currentUser={currentUser}
+              bankAccounts={bankAccounts}
+              sportConfigs={sportConfigs}
+              allEvents={events}
+              allUsers={users}
+              initialTab={detailInitialTab}
+              onUpdate={updateEvent}
+              onDelete={handleRequestDelete}
+              onOpenUnpaidOverview={() => setShowUnpaidOverview(true)}
+            />
           </ErrorBoundary>
         ) : (
           <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-4 min-h-[50vh]">
@@ -559,8 +781,25 @@ const App: React.FC = () => {
 
       {/* ═══ MODALS (shared) ═══ */}
       {isModalOpen && (
-        <CreateEventModal selectedDate={selectedDate || new Date()} onClose={() => setIsModalOpen(false)} onCreate={handleCreateEvent} sportConfigs={sportConfigs} bankAccounts={bankAccounts} />
+        <CreateEventModal
+          selectedDate={selectedDate || new Date()}
+          onClose={() => setIsModalOpen(false)}
+          onCreate={handleCreateEvent}
+          sportConfigs={sportConfigs}
+          bankAccounts={bankAccounts}
+          recentEvents={events}
+        />
       )}
+      <UnpaidOverviewModal
+        isOpen={showUnpaidOverview}
+        onClose={() => setShowUnpaidOverview(false)}
+        events={events}
+        allUsers={users}
+        sportConfigs={sportConfigs}
+        bankAccounts={bankAccounts}
+        onMarkUserEventsPaid={handleMarkUserEventsPaid}
+        onSelectEvent={handleSelectEventWithTab}
+      />
       <ConfirmModal
         isOpen={!!eventToDelete}
         title="Smazat událost?"
@@ -596,6 +835,8 @@ const App: React.FC = () => {
           currentTeam={currentTeam}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenProfile={() => { setShowProfile(true); setShowStats(false); setShowChangelog(false); setMobileView('profile'); }}
+          onOpenUnpaidOverview={() => setShowUnpaidOverview(true)}
+          unpaidPlayersCount={unpaidPlayersCount}
           onOpenIssues={() => setShowIssueDrawer(true)}
           onOpenChangelog={() => { setShowChangelog(true); setShowStats(false); setMobileView('changelog'); }}
           onExportICS={() => downloadICS(events)}

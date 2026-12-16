@@ -130,6 +130,7 @@ export function computeUserStats(events: SportEvent[]): Map<string, UserStats> {
       const losingTeam = round.teams[1 - round.winningTeam];
 
       for (const member of [...winningTeam, ...losingTeam]) {
+        if (member.userId.startsWith('guest_')) continue;
         if (!winStreaks.has(member.userId)) winStreaks.set(member.userId, { current: 0, longest: 0 });
         const ws = winStreaks.get(member.userId)!;
         if (winningTeam.some(m => m.userId === member.userId)) {
@@ -208,9 +209,11 @@ export function computeEloRatings(events: SportEvent[]): Map<string, number> {
       const expectedW = 1 / (1 + Math.pow(10, (avgL - avgW) / 400));
 
       for (const m of winners) {
+        if (m.userId.startsWith('guest_')) continue;
         ratings.set(m.userId, (ratings.get(m.userId) ?? ELO_INITIAL) + ELO_K * (1 - expectedW));
       }
       for (const m of losers) {
+        if (m.userId.startsWith('guest_')) continue;
         ratings.set(m.userId, (ratings.get(m.userId) ?? ELO_INITIAL) + ELO_K * (0 - (1 - expectedW)));
       }
     }
@@ -512,7 +515,9 @@ export function computeDuoStats(events: SportEvent[]): DuoStats[] {
         const team = round.teams[teamIdx];
         const isWin = teamIdx === round.winningTeam;
         for (let i = 0; i < team.length; i++) {
+          if (team[i].userId.startsWith('guest_')) continue;
           for (let j = i + 1; j < team.length; j++) {
+            if (team[j].userId.startsWith('guest_')) continue;
             const ids = [team[i].userId, team[j].userId].sort();
             const key = ids.join('_');
             if (!pairMap.has(key)) {

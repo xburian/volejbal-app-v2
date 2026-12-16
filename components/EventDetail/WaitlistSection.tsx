@@ -1,6 +1,7 @@
 import React from 'react';
 import { Participant, User } from '@/types.ts';
 import { Users } from 'lucide-react';
+import { sortWaitlistFifo } from '@/utils/attendance';
 
 interface WaitlistSectionProps {
   waitlistedParticipants: Participant[];
@@ -8,17 +9,18 @@ interface WaitlistSectionProps {
 }
 
 export const WaitlistSection: React.FC<WaitlistSectionProps> = ({ waitlistedParticipants, currentUser }) => {
-  if (waitlistedParticipants.length === 0) return null;
+  const ordered = sortWaitlistFifo(waitlistedParticipants);
+  if (ordered.length === 0) return null;
 
   return (
     <div className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-3" data-testid="waitlist-section">
       <h4 className="text-sm font-semibold text-amber-700 mb-2 flex items-center gap-1.5">
         <Users size={14} />
-        Čekací listina ({waitlistedParticipants.length})
+        Čekací listina ({ordered.length})
       </h4>
       <div className="space-y-1.5">
-        {waitlistedParticipants.map((p, idx) => (
-          <div key={p.userId} className="flex items-center gap-2 text-sm text-amber-800">
+        {ordered.map((p, idx) => (
+          <div key={p.userId} className="flex items-center gap-2 text-sm text-amber-800" data-testid={`waitlist-item-${p.userId}`}>
             <span className="w-5 h-5 rounded-full bg-amber-200 text-amber-700 flex items-center justify-center text-[10px] font-bold">
               {idx + 1}
             </span>
@@ -37,9 +39,8 @@ export const WaitlistSection: React.FC<WaitlistSectionProps> = ({ waitlistedPart
         ))}
       </div>
       <p className="text-xs text-amber-600 mt-2 italic">
-        Automaticky zařazeni při uvolnění místa.
+        Automaticky zařazeni v pořadí přihlášení (FIFO) při uvolnění místa.
       </p>
     </div>
   );
 };
-

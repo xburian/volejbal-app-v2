@@ -24,6 +24,8 @@ vi.mock('./services/storage', () => ({
 
 describe('App Integration', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+    sessionStorage.clear();
     // Clear persisted login
     localStorage.removeItem('currentUser');
     localStorage.removeItem('selectedEventId');
@@ -184,6 +186,8 @@ describe('App Integration', () => {
 
 describe('Calendar Date Selection', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+    sessionStorage.clear();
     localStorage.removeItem('currentUser');
     localStorage.removeItem('selectedEventId');
     localStorage.removeItem('mobileView');
@@ -511,6 +515,8 @@ describe('Auto-attend on event creation', () => {
 
 describe('Desktop Navigation & Drawers', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+    sessionStorage.clear();
     localStorage.removeItem('currentUser');
     localStorage.removeItem('selectedEventId');
     localStorage.removeItem('mobileView');
@@ -596,6 +602,30 @@ describe('Desktop Navigation & Drawers', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('player-dashboard').length).toBeGreaterThan(0);
       expect(screen.getByTestId('desktop-tab-profile').className).toContain('text-blue-600');
+    });
+  });
+
+  it('does not force player profile when ?event= is present in URL on login', async () => {
+    const deepEvent = {
+      id: 'deep-1',
+      title: 'Deep Link Volejbal',
+      date: '2099-05-10',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 800,
+      accountNumber: '123/0100',
+      participants: [],
+    };
+    vi.mocked(storage.getEvents).mockResolvedValue([deepEvent]);
+    window.history.replaceState(null, '', '/?event=deep-1');
+
+    await act(async () => { render(<App />); });
+    await waitFor(() => { expect(screen.getByText('Jan')).toBeInTheDocument(); });
+    await act(async () => { fireEvent.click(screen.getByText('Jan')); });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('player-dashboard')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Deep Link Volejbal').length).toBeGreaterThan(0);
     });
   });
 });
