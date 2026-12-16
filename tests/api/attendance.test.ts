@@ -36,6 +36,9 @@ const { mockRedisInstance } = vi.hoisted(() => {
       }
       return added;
     }
+    async sismember(key: string, member: string) {
+      return this.sets.get(key)?.has(member) ? 1 : 0;
+    }
     async smembers(key: string) {
       const s = this.sets.get(key);
       return s ? Array.from(s) : [];
@@ -104,6 +107,8 @@ describe('API /api/attendance', () => {
 
   it('marks multiple live attendance records as paid and invalidates stats cache', async () => {
     await mockRedisInstance.set('event:e1', JSON.stringify({ id: 'e1', title: 'Game' }));
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:events`, 'e1');
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:users`, 'u1', 'u2', 'u3');
     await mockRedisInstance.set(
       'attendance:e1_u1',
       JSON.stringify({ eventId: 'e1', userId: 'u1', status: 'joined', hasPaid: false, firstJoinedAt: 1000 })
@@ -136,6 +141,8 @@ describe('API /api/attendance', () => {
   });
 
   it('marks multiple participants as paid on compacted events in one write', async () => {
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:events`, 'e-compact');
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:users`, 'u1', 'u2');
     await mockRedisInstance.set(
       'event:e-compact',
       JSON.stringify({
@@ -163,5 +170,52 @@ describe('API /api/attendance', () => {
       { userId: 'u3', name: 'C', status: 'declined', hasPaid: false },
     ]);
     expect(await mockRedisInstance.get(`team:${TEAM_ID}:stats`)).toBeNull();
+  });
+
+  it('rejects missing body and invalid attendance status with 400', async () => {
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:events`, 'e1');
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:users`, 'u1');
+
+    const emptyRes = createMockRes();
+    await handler(createMockReq('PUT', undefined), emptyRes);
+    expect(emptyRes.statusCode).toBe(400);
+
+    const badStatusRes = createMockRes();
+    await handler(
+      createMockReq('PUT', { eventId: 'e1', userId: 'u1', status: 'hacked' }),
+      badStatusRes
+    );
+    expect(badStatusRes.statusCode).toBe(400);
+  });
+
+  it('rejects cross-tenant event or user access with 403', async () => {
+    await mockRedisInstance.sadd('team:other-team:events', 'e-other');
+    await mockRedisInstance.sadd('team:other-team:users', 'u-other');
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:events`, 'e-own');
+    await mockRedisInstance.sadd(`team:${TEAM_ID}:users`, 'u-own');
+
+    // Event not owned by caller team
+    const res1 = createMockRes();
+    await handler(
+      createMockReq('PUT', { eventId: 'e-other', userId: 'u-own', status: 'joined' }),
+      res1
+    );
+    expect(res1.statusCode).toBe(403);
+
+    // User not in caller team
+    const res2 = createMockRes();
+    await handler(
+      createMockReq('PUT', { eventId: 'e-own', userId: 'u-other', status: 'joined' }),
+      res2
+    );
+    expect(res2.statusCode).toBe(403);
+
+    // Bulk payment with user outside team
+    const res3 = createMockRes();
+    await handler(
+      createMockReq('PUT', { eventId: 'e-own', userIds: ['u-own', 'u-other'], hasPaid: true }),
+      res3
+    );
+    expect(res3.statusCode).toBe(403);
   });
 });

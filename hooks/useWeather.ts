@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { differenceInCalendarDays, startOfDay } from 'date-fns';
 
 /** Brno, Czech Republic */
 const BRNO_LAT = 49.1951;
@@ -50,12 +51,17 @@ export function useWeather(eventDate: string): {
   useEffect(() => {
     if (!eventDate) return;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = startOfDay(new Date());
     const target = new Date(eventDate + 'T00:00:00');
+    if (Number.isNaN(target.getTime())) {
+      setWeather(null);
+      setIsLoading(false);
+      setError(null);
+      return;
+    }
 
     // Open-Meteo provides up to 16 days ahead; also allow today and yesterday (for current-day events)
-    const diffDays = Math.floor((target.getTime() - today.getTime()) / 86400_000);
+    const diffDays = differenceInCalendarDays(target, today);
     if (diffDays < -1 || diffDays > 16) {
       setWeather(null);
       setIsLoading(false);

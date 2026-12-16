@@ -95,5 +95,17 @@ describe('generateICS', () => {
     const ics = generateICS([makeEvent({ description: 'Vzít si míč' })]);
     expect(ics).toContain('Vzít si míč');
   });
+
+  it('strips \\r in escapeICalText and zero-pads single-digit hours like 9:00', () => {
+    const ics = generateICS([
+      makeEvent({
+        time: '9:00',
+        title: 'Ranní\r\nhra',
+      }),
+    ]);
+    expect(ics).toContain('DTSTART:20260520T090000');
+    expect(ics).toContain('DTEND:20260520T110000');
+    expect(ics).toContain('SUMMARY:Ranní\\nhra');
+  });
 });
 

@@ -12,6 +12,8 @@ interface ApiResponse extends ServerResponse {
   json(data: any): void;
 }
 
+const VALID_ATTENDANCE_STATUSES = ['joined', 'declined', 'maybe', 'waitlist'] as const;
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   try {
     if (req.method !== 'PUT') {
@@ -23,7 +25,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return res.status(401).json({ error: 'Neautorizováno. Přihlaste se prosím k týmu.' });
     }
 
-    const { eventId, userId, userIds, status, hasPaid } = req.body;
+    const body = req.body || {};
+    const { eventId, userId, userIds, status, hasPaid } = body;
 
     // Bulk payment update mode
     if (Array.isArray(userIds)) {
@@ -31,7 +34,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return res.status(400).json({ error: 'eventId, non-empty userIds array, and boolean hasPaid are required' });
       }
 
+      const isTeamEvent = await redis.sismember(`team:${authTeam.teamId}:events`, eventId);
+      if (!isTeamEvent) {
+        return res.status(403).json({ error: 'Tato událost nepatří do vašeho týmu.' });
+      }
+
       const targetUserIds = new Set<string>(userIds);
+      for (const uid of targetUserIds) {
+        const isTeamUser = await redis.sismember(`team:${authTeam.teamId}:users`, uid);
+        if (!isTeamUser) {
+          return res.status(403).json({ error: 'Uživatel nepatří do vašeho týmu.' });
+        }
+      }
+
       const rawEvent = await redis.get(`event:${eventId}`);
       const event = rawEvent ? (typeof rawEvent === 'string' ? JSON.parse(rawEvent) : rawEvent) : null;
 
@@ -79,6 +94,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (!eventId || !userId || !status) {
       return res.status(400).json({ error: 'eventId, userId, and status are required' });
+    }
+
+    if (!VALID_ATTENDANCE_STATUSES.includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+
+    const isTeamEvent = await redis.sismember(`team:${authTeam.teamId}:events`, eventId);
+    if (!isTeamEvent) {
+      return res.status(403).json({ error: 'Tato událost nepatří do vašeho týmu.' });
+    }
+
+    const isTeamUser = await redis.sismember(`team:${authTeam.teamId}:users`, userId);
+    if (!isTeamUser) {
+      return res.status(403).json({ error: 'Tento uživatel nepatří do vašeho týmu.' });
     }
 
     const rawEvent = await redis.get(`event:${eventId}`);

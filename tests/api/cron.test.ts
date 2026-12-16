@@ -187,4 +187,17 @@ describe('API /api/cron/compact handler', () => {
     const savedStats = await mockRedisInstance.get(`team:${teamId}:stats`);
     expect(savedStats).not.toBeNull();
   });
+
+  it('skips team compaction if team lock is already held', async () => {
+    const teamId = 'team-locked';
+    await mockRedisInstance.sadd('teams:all', teamId);
+    await mockRedisInstance.set(`lock:team:${teamId}:compaction`, 'other-worker');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { req, res } = createReqRes({ authHeader: `Bearer ${testSecret}` });
+    await cronHandler(req, res);
+
+    expect(res.getStatus()).toBe(200);
+    expect(res.getJson().teamsProcessed).toBe(0);
+  });
 });

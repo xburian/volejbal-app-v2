@@ -59,8 +59,18 @@ describe('Compactor Engine (api/_utils/compactor.ts)', () => {
       await redis.set('event:e-old', JSON.stringify(oldEvent));
       await redis.sadd('team:team-1:events', 'e-old');
 
-      // Add attendance
-      await redis.set('attendance:e-old_u1', JSON.stringify({ eventId: 'e-old', userId: 'u1', status: 'joined', hasPaid: true }));
+      // Add attendance with firstJoinedAt and kudosReceived
+      await redis.set(
+        'attendance:e-old_u1',
+        JSON.stringify({
+          eventId: 'e-old',
+          userId: 'u1',
+          status: 'joined',
+          hasPaid: true,
+          firstJoinedAt: 1700000000000,
+          kudosReceived: ['setter'],
+        })
+      );
       await redis.set('attendance:e-old_u2', JSON.stringify({ eventId: 'e-old', userId: 'u2', status: 'joined', hasPaid: false }));
       await redis.sadd('attendance:event:e-old', 'e-old_u1', 'e-old_u2');
       await redis.sadd('attendance:user:u1', 'e-old_u1');
@@ -70,7 +80,7 @@ describe('Compactor Engine (api/_utils/compactor.ts)', () => {
       expect(res.success).toBe(true);
       expect(res.prunedKeysCount).toBe(3); // 2 records + 1 event set
 
-      // Verify event is now compacted
+      // Verify event is now compacted and preserves firstJoinedAt and kudosReceived
       const updatedRaw = await redis.get('event:e-old');
       const updated = JSON.parse(updatedRaw);
       expect(updated.isCompacted).toBe(true);
@@ -78,7 +88,14 @@ describe('Compactor Engine (api/_utils/compactor.ts)', () => {
       expect(updated.participants).toHaveLength(2);
       expect(updated.participants).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: true }),
+          expect.objectContaining({
+            userId: 'u1',
+            name: 'Alice',
+            status: 'joined',
+            hasPaid: true,
+            firstJoinedAt: 1700000000000,
+            kudosReceived: ['setter'],
+          }),
           expect.objectContaining({ userId: 'u2', name: 'Bob', status: 'joined', hasPaid: false }),
         ])
       );
@@ -166,6 +183,50 @@ describe('Compactor Engine (api/_utils/compactor.ts)', () => {
       const saved = JSON.parse(savedRaw);
       expect(saved.pastEventsCount).toBe(1);
     });
+
+    it('uses team sportconfigs and pastEvents leaderboard formula', async () => {
+      const users = [
+        { id: 'u1', name: 'Alice' },
+        { id: 'u2', name: 'Bob' },
+      ];
+      for (const u of users) {
+        await redis.set(`user:${u.id}`, JSON.stringify(u));
+        await redis.sadd('team:team-cfg:users', u.id);
+      }
+
+      // Custom maxPlayers=4 for volejbal so 2 joined players = 50% fill rate (0.5)
+      await redis.set(
+        'team:team-cfg:sportconfigs',
+        JSON.stringify([{ type: 'volejbal', label: 'Volejbal', maxPlayers: 4, defaultCost: 400, defaultLocation: 'Hala', teamSize: null }])
+      );
+
+      for (let i = 1; i <= 5; i++) {
+        const eid = `e-${i}`;
+        await redis.set(
+          `event:${eid}`,
+          JSON.stringify({
+            id: eid,
+            title: `Match ${i}`,
+            date: `2026-02-0${i}`,
+            sportType: 'volejbal',
+            teamId: 'team-cfg',
+            participants: [
+              { userId: 'u1', name: 'Alice', status: 'joined', hasPaid: true },
+              { userId: 'u2', name: 'Bob', status: 'joined', hasPaid: true },
+            ],
+            teams: [[{ userId: 'u1', name: 'Alice' }], [{ userId: 'u2', name: 'Bob' }]],
+            winningTeam: 0,
+          })
+        );
+        await redis.sadd('team:team-cfg:events', eid);
+      }
+
+      const stats = await computeTeamCompactedStats('team-cfg', redis as any);
+      expect(stats.bySport.all.eventHealth.avgFillRate).toBeCloseTo(0.5);
+      // Leaderboard with pastEvents sets activityStatus ('active')
+      expect(stats.bySport.all.leaderboard).toHaveLength(2);
+      expect(stats.bySport.all.leaderboard[0].activityStatus).toBe('active');
+    });
   });
 
   describe('pruneExpiredTokens & pruneOrphanedPhotos', () => {
@@ -177,18 +238,24 @@ describe('Compactor Engine (api/_utils/compactor.ts)', () => {
       expect(pruned).toBe(1);
     });
 
-    it('prunes orphaned photos not referenced by any user', async () => {
-      const u1 = { id: 'u1', name: 'Alice', photoUrl: '/api/photos?id=p-active&v=123' };
+    it('prunes orphaned photos while preserving photos of team-scoped users', async () => {
+      const u1 = { id: 'u1', name: 'Alice', photoUrl: '/api/photos?id=p-legacy&v=123' };
+      const u2 = { id: 'u2', name: 'Bob', photoUrl: '/api/photos?id=p-team-user&v=456' };
       await redis.set('user:u1', JSON.stringify(u1));
+      await redis.set('user:u2', JSON.stringify(u2));
       await redis.sadd('users:all', 'u1');
+      await redis.sadd('teams:all', 'team-1');
+      await redis.sadd('team:team-1:users', 'u2');
 
-      await redis.set('photo:p-active', 'data:image/jpeg;base64,ACTIVE');
+      await redis.set('photo:p-legacy', 'data:image/jpeg;base64,LEGACY');
+      await redis.set('photo:p-team-user', 'data:image/jpeg;base64,TEAMUSER');
       await redis.set('photo:p-orphan', 'data:image/jpeg;base64,ORPHAN');
 
       const pruned = await pruneOrphanedPhotos(redis as any);
       expect(pruned).toBe(1);
       expect(await redis.get('photo:p-orphan')).toBeNull();
-      expect(await redis.get('photo:p-active')).not.toBeNull();
+      expect(await redis.get('photo:p-legacy')).not.toBeNull();
+      expect(await redis.get('photo:p-team-user')).not.toBeNull();
     });
   });
 });

@@ -639,5 +639,41 @@ describe('computeLeaderboard Club Performance Index (CPI) with pastEvents', () =
     expect(pillarBadge).toBeDefined();
     expect(pillarBadge!.userId).toBe('pillar');
   });
+
+  it('computeClutchFactor evaluates per-set win/loss instead of overall match outcome', () => {
+    // Player 'a' (team 0) wins match 2:1, but LOST 5 close sets (23:25) across 5 matches while winning blowouts (25:15, 15:8)
+    const events = Array.from({ length: 5 }, (_, i) =>
+      makeEvent(`clutch-${i}`, PAST, [
+        { userId: 'a', name: 'A', status: 'joined', hasPaid: true },
+        { userId: 'b', name: 'B', status: 'joined', hasPaid: true },
+      ], {
+        teams: [[tm('a')], [tm('b')]],
+        winningTeam: 0,
+        score: [[23, 25], [25, 15], [15, 8]],
+      })
+    );
+
+    const clutchA = computeClutchFactor(events, 'a');
+    expect(clutchA.clutchSetsPlayed).toBe(5);
+    expect(clutchA.clutchWinRate).toBe(0);
+    expect(clutchA.blowoutWinRate).toBe(1);
+  });
+
+  it('Comeback King ignores tied first sets [20, 20]', () => {
+    const events = Array.from({ length: 2 }, (_, i) =>
+      makeEvent(`tie-${i}`, PAST, [
+        { userId: 'a', name: 'A', status: 'joined', hasPaid: true },
+        { userId: 'b', name: 'B', status: 'joined', hasPaid: true },
+      ], {
+        teams: [[tm('a')], [tm('b')]],
+        winningTeam: 0,
+        score: [[20, 20], [25, 18]],
+      })
+    );
+
+    const statsMap = computeUserStats(events);
+    const badges = computeExtendedBadges(statsMap, events);
+    expect(badges.find(b => b.type === 'comebackKing')).toBeUndefined();
+  });
 });
 

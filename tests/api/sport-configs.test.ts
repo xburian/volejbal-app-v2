@@ -101,4 +101,21 @@ describe('API /api/sport-configs handler', () => {
     expect(res.statusCode).toBe(200);
     expect(res.jsonData[0]).toMatchObject({ type: 'volejbal', maxPlayers: 10, minPlayers: 10 });
   });
+
+  it('ignores null/non-object entries and aligns maxPlayers clamp with types.ts', async () => {
+    const { req, res } = createReqRes(
+      'PUT',
+      [
+        null,
+        'bad-string',
+        { type: 'tenis', label: 'Tenis', maxPlayers: 1, minPlayers: 1, defaultCost: 400, defaultLocation: 'Kurt', teamSize: 1 },
+      ],
+      token
+    );
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.jsonData).toHaveLength(1);
+    expect(res.jsonData[0]).toMatchObject({ type: 'tenis', maxPlayers: 1, minPlayers: 1 });
+  });
 });

@@ -166,4 +166,15 @@ describe('calculateDebts', () => {
     expect(debts[0].amount).toBe(250); // tenis: 500/2
     expect(debts[1].amount).toBe(500); // volejbal: 1000/2
   });
+
+  it('parses YYYY-MM-DD as local midnight for overdue boundary', () => {
+    vi.setSystemTime(new Date(2026, 2, 29, 0, 5, 0)); // Local 2026-03-29 00:05
+    const events = [makeEvent({
+      date: '2026-03-27', // exactly 2 calendar days ago in local time
+      participants: [{ userId: 'u1', name: 'Alice', status: 'joined', hasPaid: false }],
+    })];
+    const debts = calculateDebts(events, user);
+    expect(debts).toHaveLength(1);
+    expect(debts[0].daysOverdue).toBe(2);
+  });
 });

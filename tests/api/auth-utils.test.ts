@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import crypto from 'node:crypto';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   hashPassword,
   verifyPassword,
@@ -7,6 +8,7 @@ import {
   createRefreshToken,
   getAuthTeam,
   getClientIp,
+  checkRateLimit,
 } from '../../api/_utils/auth.js';
 
 describe('api/utils/auth', () => {
@@ -98,6 +100,61 @@ describe('api/utils/auth', () => {
     it('falls back to socket remoteAddress or 127.0.0.1', () => {
       expect(getClientIp({ headers: {}, socket: { remoteAddress: '192.168.1.5' } })).toBe('192.168.1.5');
       expect(getClientIp({})).toBe('127.0.0.1');
+    });
+  });
+
+  describe('Token Expiration, Production Secret & Rate Limiting', () => {
+    const originalEnv = { ...process.env };
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+      vi.restoreAllMocks();
+    });
+
+    it('rejects tokens missing numeric exp or expired tokens', () => {
+      const secret = 'fallback-dev-secret-do-not-use-in-production';
+      const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+
+      // Token without exp
+      const bodyNoExp = Buffer.from(JSON.stringify({ teamId: 't1', teamName: 'T1' })).toString('base64url');
+      const sigNoExp = crypto.createHmac('sha256', secret).update(`${header}.${bodyNoExp}`).digest('base64url');
+      expect(verifyAccessToken(`${header}.${bodyNoExp}.${sigNoExp}`)).toBeNull();
+
+      // Token with string exp
+      const bodyStrExp = Buffer.from(JSON.stringify({ teamId: 't1', teamName: 'T1', exp: '9999999999' })).toString('base64url');
+      const sigStrExp = crypto.createHmac('sha256', secret).update(`${header}.${bodyStrExp}`).digest('base64url');
+      expect(verifyAccessToken(`${header}.${bodyStrExp}.${sigStrExp}`)).toBeNull();
+
+      // Expired token
+      const bodyExpired = Buffer.from(JSON.stringify({ teamId: 't1', teamName: 'T1', exp: Math.floor(Date.now() / 1000) - 10 })).toString('base64url');
+      const sigExpired = crypto.createHmac('sha256', secret).update(`${header}.${bodyExpired}`).digest('base64url');
+      expect(verifyAccessToken(`${header}.${bodyExpired}.${sigExpired}`)).toBeNull();
+    });
+
+    it('throws in production when no auth secret is configured', () => {
+      process.env.NODE_ENV = 'production';
+      delete process.env.AUTH_SECRET;
+      delete process.env.JWT_SECRET;
+      delete process.env.VOLEJBAL_KV_REST_API_TOKEN;
+      delete process.env.volejbal_KV_REST_API_TOKEN;
+      delete process.env.KV_REST_API_TOKEN;
+      delete process.env.UPSTASH_REDIS_REST_TOKEN;
+
+      expect(() => createAccessToken({ teamId: 't1', teamName: 'T1' })).toThrow();
+      expect(() => verifyAccessToken('a.b.c')).toThrow();
+    });
+
+    it('sets expire in checkRateLimit if key exists without TTL (ttl === -1)', async () => {
+      const expireMock = vi.fn().mockResolvedValue(1);
+      const mockRedis = {
+        incr: vi.fn().mockResolvedValue(2),
+        ttl: vi.fn().mockResolvedValue(-1),
+        expire: expireMock,
+      };
+
+      const allowed = await checkRateLimit(mockRedis, '10.0.0.1', 10, 60);
+      expect(allowed).toBe(true);
+      expect(expireMock).toHaveBeenCalledWith('ratelimit:auth:10.0.0.1', 60);
     });
   });
 });

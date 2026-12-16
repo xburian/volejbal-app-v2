@@ -87,12 +87,17 @@ export function calculateLevelFromTotalXp(
   rankTitle: string;
   rankTier: RankTier;
 } {
+  const safeTotalXp = Number.isFinite(totalXp) ? Math.max(0, totalXp) : 0;
+  const safeHighestLevel = Number.isFinite(highestLevelAchieved)
+    ? Math.max(1, Math.floor(highestLevelAchieved))
+    : 1;
+
   let xpAccum = 0;
   let level = 1;
 
   while (true) {
     const nextDelta = getXpDeltaForLevel(level + 1);
-    if (totalXp >= xpAccum + nextDelta) {
+    if (safeTotalXp >= xpAccum + nextDelta) {
       xpAccum += nextDelta;
       level += 1;
     } else {
@@ -101,11 +106,11 @@ export function calculateLevelFromTotalXp(
   }
 
   // Monotonic high-water mark: level never drops below previously earned level
-  const effectiveLevel = Math.max(level, highestLevelAchieved);
+  const effectiveLevel = Math.max(level, safeHighestLevel);
   const xpForNextLevel = getXpDeltaForLevel(effectiveLevel + 1);
   
   // If effectiveLevel > calculated level (due to past match edit), progress is 0
-  const xpInCurrentLevel = effectiveLevel === level ? Math.max(0, totalXp - xpAccum) : 0;
+  const xpInCurrentLevel = effectiveLevel === level ? Math.max(0, safeTotalXp - xpAccum) : 0;
   const nextLevelDeficit = Math.max(0, xpForNextLevel - xpInCurrentLevel);
   const levelProgressPercent = Math.min(100, Math.max(0, Math.round((xpInCurrentLevel / xpForNextLevel) * 100)));
 
@@ -165,6 +170,7 @@ export interface EventXpResult {
     threeSetBattle: number;
     mvpAward: number;
     fairPlayAward: number;
+    ironmanAward: number;
     onFireBonus: number;
     rawTotal: number;
   };
@@ -188,6 +194,7 @@ export function calculateEventXp(
     threeSetBattle: 0,
     mvpAward: 0,
     fairPlayAward: 0,
+    ironmanAward: 0,
     onFireBonus: 0,
     rawTotal: 0,
   };
@@ -218,17 +225,17 @@ export function calculateEventXp(
     details.onTimePayment = 25;
   }
 
-  // 4. Sets and match results
+  // 4. Sets and match results (chronological: gameHistory first, then current round)
   const allRounds: { teams: [any[], any[]]; winningTeam?: number; score?: [number, number][] }[] = [];
-  if (event.teams && event.winningTeam !== undefined) {
-    allRounds.push({ teams: event.teams, winningTeam: event.winningTeam, score: event.score });
-  }
   if (event.gameHistory && event.gameHistory.length > 0) {
     for (const r of event.gameHistory) {
       if (r.teams && r.winningTeam !== undefined) {
         allRounds.push(r);
       }
     }
+  }
+  if (event.teams && event.winningTeam !== undefined) {
+    allRounds.push({ teams: event.teams, winningTeam: event.winningTeam, score: event.score });
   }
 
   let validSetsPlayed = 0;
@@ -286,24 +293,31 @@ export function calculateEventXp(
     }
   }
 
-  // Historical fallback compensation if event had no set scores recorded
-  if (allRounds.length === 0 && participant.status === 'joined') {
+  // Historical / scoreless round fallback compensation if no set scores were recorded
+  const hasAnyScoreRecorded = allRounds.some(r => Array.isArray(r.score) && r.score.length > 0);
+  if ((allRounds.length === 0 || !hasAnyScoreRecorded) && participant.status === 'joined') {
     details.setsPlayed = 25; // flat game participation compensation
   } else {
     details.setsPlayed = validSetsPlayed * 10;
+  }
+
+  if (allRounds.length > 0) {
     details.setsWon = validSetsWon * 15;
     if (userWonMatch) details.matchWon = 30;
     details.clutchMoments = clutchSetsWon * 25;
     if (hasComeback) details.comebackBonus = 25;
   }
 
-  // 5. Awards (MVP, Fair-play, Ironman)
+  // 5. Awards (MVP, Fair-play, Ironman — each stacks independently)
   if (event.eventAwards) {
     if (event.eventAwards.mvpUserId === userId) {
       details.mvpAward = 40;
     }
-    if (event.eventAwards.fairPlayUserId === userId || event.eventAwards.ironmanUserId === userId) {
+    if (event.eventAwards.fairPlayUserId === userId) {
       details.fairPlayAward = 30;
+    }
+    if (event.eventAwards.ironmanUserId === userId) {
+      details.ironmanAward = 30;
     }
   }
 
@@ -320,7 +334,8 @@ export function calculateEventXp(
     details.comebackBonus +
     details.threeSetBattle +
     details.mvpAward +
-    details.fairPlayAward;
+    details.fairPlayAward +
+    details.ironmanAward;
 
   // 6. Streak On-Fire bonus (+10% for streak >= 3)
   if (streakBeforeEvent >= 3) {
@@ -479,7 +494,7 @@ export function generateActiveQuests(
       title: 'Spolehlivý bankéř',
       description: 'Měj zaplacené všechny odehrané zápasy',
       type: 'monthly',
-      progress: totalJoined > 0 ? totalPaid : 1,
+      progress: totalJoined > 0 ? totalPaid : 0,
       goal: totalJoined > 0 ? totalJoined : 1,
       xpReward: 150,
       isCompleted: totalJoined > 0 && totalPaid >= totalJoined,
@@ -531,6 +546,7 @@ export function computePlayerGamification(
       }
     }
 
+    const streakBeforeEvent = currentStreak;
     if (joined) {
       currentStreak += 1;
       if (currentStreak > longestStreak) longestStreak = currentStreak;
@@ -538,7 +554,7 @@ export function computePlayerGamification(
       currentStreak = 0;
     }
 
-    const { xp } = calculateEventXp(ev, userId, currentStreak);
+    const { xp } = calculateEventXp(ev, userId, streakBeforeEvent);
     totalXp += xp;
 
     if (ev.eventAwards?.mvpUserId === userId) {

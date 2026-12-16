@@ -31,6 +31,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 }
 
+const ALLOWED_PHOTO_MIME_RE = /^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/;
+
 // GET /api/photos?id=userId — serve photo as raw image (public for <img>)
 async function handleGet(req: ApiRequest, res: ApiResponse) {
   const id = req.query.id as string;
@@ -39,12 +41,12 @@ async function handleGet(req: ApiRequest, res: ApiResponse) {
   }
 
   const photoData: string | null = await redis.get(`photo:${id}`);
-  if (!photoData) {
+  if (!photoData || typeof photoData !== 'string') {
     return res.status(404).json({ error: 'Photo not found' });
   }
 
   // photoData is a base64 data URL like "data:image/jpeg;base64,/9j/4AAQ..."
-  const match = photoData.match(/^data:(image\/[a-zA-Z+]+);base64,(.+)$/);
+  const match = photoData.match(ALLOWED_PHOTO_MIME_RE);
   if (!match) {
     return res.status(500).json({ error: 'Invalid photo data format' });
   }
@@ -57,6 +59,8 @@ async function handleGet(req: ApiRequest, res: ApiResponse) {
     'Content-Type': contentType,
     'Content-Length': buffer.length,
     'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
   });
   res.end(buffer);
 }
@@ -68,17 +72,29 @@ async function handlePost(req: ApiRequest, res: ApiResponse) {
     return res.status(401).json({ error: 'Neautorizováno. Přihlaste se prosím k týmu.' });
   }
 
-  const { userId, photoBase64 } = req.body;
+  const body = req.body || {};
+  const { userId, photoBase64 } = body;
 
-  if (!userId || !photoBase64) {
-    return res.status(400).json({ error: 'userId and photoBase64 are required' });
+  if (!userId || typeof userId !== 'string' || !photoBase64 || typeof photoBase64 !== 'string') {
+    return res.status(400).json({ error: 'userId and string photoBase64 are required' });
+  }
+
+  if (!ALLOWED_PHOTO_MIME_RE.test(photoBase64)) {
+    return res.status(400).json({
+      error: 'Nepodporovaný formát obrázku. Povoleny jsou pouze JPEG, PNG, WebP a GIF.',
+    });
   }
 
   // Guardrail: reject oversized base64 payloads (>150 KB)
-  if (typeof photoBase64 === 'string' && photoBase64.length > 150 * 1024) {
+  if (photoBase64.length > 150 * 1024) {
     return res.status(400).json({
       error: 'Fotografie je příliš velká (> 150 KB). Obrázek musí být před odesláním optimalizován.',
     });
+  }
+
+  const isMember = await redis.sismember(`team:${authTeam.teamId}:users`, userId);
+  if (!isMember) {
+    return res.status(403).json({ error: 'Tento uživatel nepatří do vašeho týmu.' });
   }
 
   // Store photo in its own Redis key
@@ -108,6 +124,11 @@ async function handleDelete(req: ApiRequest, res: ApiResponse) {
   const id = req.query.id as string;
   if (!id) {
     return res.status(400).json({ error: 'User ID is required' });
+  }
+
+  const isMember = await redis.sismember(`team:${authTeam.teamId}:users`, id);
+  if (!isMember) {
+    return res.status(403).json({ error: 'Tento uživatel nepatří do vašeho týmu.' });
   }
 
   await redis.del(`photo:${id}`);

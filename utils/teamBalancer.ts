@@ -182,6 +182,15 @@ function sumRating(team: PlayerRating[]): number {
   return team.reduce((s, r) => s + r.effectiveRating, 0);
 }
 
+function fisherYatesShuffle<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 // ── Strategy 1: Jittered Snake Draft ──
 // Adds controlled random noise to ratings before sorting, so players with
 // similar ratings get ordered differently each time.
@@ -209,15 +218,24 @@ export function jitteredSnakeDraft(
     const round = Math.floor(i / 2);
     const isEvenRound = round % 2 === 0;
     const pickFirst = i % 2 === 0;
+    const preferTeam0 = pickFirst === isEvenRound;
 
     if (teamSize !== null) {
-      if (team0.length < teamSize && (pickFirst || team1.length >= teamSize)) {
-        team0.push(toMember(jittered[i]));
+      if (preferTeam0) {
+        if (team0.length < teamSize) {
+          team0.push(toMember(jittered[i]));
+        } else {
+          team1.push(toMember(jittered[i]));
+        }
       } else {
-        team1.push(toMember(jittered[i]));
+        if (team1.length < teamSize) {
+          team1.push(toMember(jittered[i]));
+        } else {
+          team0.push(toMember(jittered[i]));
+        }
       }
     } else {
-      if (pickFirst === isEvenRound) {
+      if (preferTeam0) {
         (team0.length <= team1.length ? team0 : team1).push(toMember(jittered[i]));
       } else {
         (team1.length <= team0.length ? team1 : team0).push(toMember(jittered[i]));
@@ -237,7 +255,7 @@ export function greedySwapBalance(
   teamSize: number | null,
 ): [TeamMember[], TeamMember[]] {
   // 1. Random initial partition
-  const shuffled = [...ratings].sort(() => Math.random() - 0.5);
+  const shuffled = fisherYatesShuffle(ratings);
   const size = teamSize ?? Math.ceil(shuffled.length / 2);
   const team0: PlayerRating[] = shuffled.slice(0, size);
   const team1: PlayerRating[] = shuffled.slice(size, teamSize !== null ? size * 2 : undefined);
@@ -278,7 +296,7 @@ export function randomPartitionBalance(
   ratings: PlayerRating[],
   teamSize: number | null,
 ): [TeamMember[], TeamMember[]] {
-  const shuffled = [...ratings].sort(() => Math.random() - 0.5);
+  const shuffled = fisherYatesShuffle(ratings);
   const size = teamSize ?? Math.ceil(shuffled.length / 2);
   const team0: PlayerRating[] = shuffled.slice(0, size);
   const team1: PlayerRating[] = shuffled.slice(size, teamSize !== null ? size * 2 : undefined);

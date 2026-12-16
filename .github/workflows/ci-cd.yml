@@ -24,11 +24,20 @@ jobs:
     - name: Install dependencies
       run: npm ci
 
-    - name: Run Tests
-      run: npm test -- --run
+    - name: Lint
+      run: npm run lint
+
+    - name: Typecheck (App)
+      run: npx tsc --noEmit
+
+    - name: Typecheck (Server)
+      run: npx tsc -p tsconfig.server.json --noEmit
 
     - name: Run Tests with Coverage
       run: npm test -- --run --coverage
+
+    - name: Build
+      run: npm run build
 
 #  deploy:
 #    name: Deploy to Vercel

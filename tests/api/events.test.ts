@@ -406,6 +406,74 @@ describe('API /api/events handler', () => {
       // Verify cached stats was deleted
       expect(await mockRedisInstance.get('team:team-1:stats')).toBeNull();
     });
+
+    it('rejects deleting another team event with 403 and missing event with 404', async () => {
+      const { req: createReq, res: createRes } = createReqRes({
+        method: 'POST',
+        body: { title: 'Team 1 Event', date: '2026-05-01', time: '18:00' },
+        token: team1Token,
+      });
+      await handler(createReq, createRes);
+      const eventId = createRes.getJson().id;
+
+      const { req: delOtherReq, res: delOtherRes } = createReqRes({
+        method: 'DELETE',
+        query: { id: eventId },
+        token: team2Token,
+      });
+      await handler(delOtherReq, delOtherRes);
+      expect(delOtherRes.getStatus()).toBe(403);
+      expect(await mockRedisInstance.get(`event:${eventId}`)).not.toBeNull();
+
+      const { req: delMissingReq, res: delMissingRes } = createReqRes({
+        method: 'DELETE',
+        query: { id: 'nonexistent' },
+        token: team2Token,
+      });
+      await handler(delMissingReq, delMissingRes);
+      expect(delMissingRes.getStatus()).toBe(404);
+    });
+
+    it('prevents cross-tenant event overwrite on POST and batch POST with 409', async () => {
+      const { req: createReq, res: createRes } = createReqRes({
+        method: 'POST',
+        body: { id: 'shared-ev-1', title: 'Team 1 Event', date: '2026-05-01', time: '18:00' },
+        token: team1Token,
+      });
+      await handler(createReq, createRes);
+      expect(createRes.getStatus()).toBe(201);
+
+      const { req: hijackReq, res: hijackRes } = createReqRes({
+        method: 'POST',
+        body: { id: 'shared-ev-1', title: 'Hijacked', date: '2026-05-01', time: '18:00' },
+        token: team2Token,
+      });
+      await handler(hijackReq, hijackRes);
+      expect(hijackRes.getStatus()).toBe(409);
+
+      const { req: batchHijackReq, res: batchHijackRes } = createReqRes({
+        method: 'POST',
+        body: { events: [{ id: 'shared-ev-1', title: 'Hijacked', date: '2026-05-01', time: '18:00' }] },
+        token: team2Token,
+      });
+      await handler(batchHijackReq, batchHijackRes);
+      expect(batchHijackRes.getStatus()).toBe(409);
+    });
+
+    it('uses anchored prefix when cascading attendance deletion', async () => {
+      await mockRedisInstance.set('event:ev1', JSON.stringify({ id: 'ev1', title: 'E1', teamId: 'team-1' }));
+      await mockRedisInstance.sadd('team:team-1:events', 'ev1');
+      // userId contains "ev1_" to ensure anchored prefix slicing works properly
+      const compositeKey = 'ev1_user_ev1_abc';
+      await mockRedisInstance.set(`attendance:${compositeKey}`, JSON.stringify({ eventId: 'ev1', userId: 'user_ev1_abc' }));
+      await mockRedisInstance.sadd('attendance:event:ev1', compositeKey);
+      await mockRedisInstance.sadd('attendance:user:user_ev1_abc', compositeKey);
+
+      const { req, res } = createReqRes({ method: 'DELETE', query: { id: 'ev1' }, token: team1Token });
+      await handler(req, res);
+      expect(res.getStatus()).toBe(200);
+      expect(await mockRedisInstance.smembers('attendance:user:user_ev1_abc')).toEqual([]);
+    });
   });
 });
 

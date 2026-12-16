@@ -303,6 +303,44 @@ describe('API /api/auth handler', () => {
       expect(body.accessToken).toBeDefined();
       expect(body.refreshToken).toBe(refreshToken);
     });
+
+    it('enforces rate limit on refresh requests', async () => {
+      for (let i = 0; i < 10; i++) {
+        const { req, res } = createReqRes({
+          body: { action: 'refresh', refreshToken: 'bad' },
+          headers: { 'x-forwarded-for': '9.9.9.9' },
+        });
+        await handler(req, res);
+        expect(res.getStatus()).toBe(401);
+      }
+
+      const { req, res } = createReqRes({
+        body: { action: 'refresh', refreshToken: 'bad' },
+        headers: { 'x-forwarded-for': '9.9.9.9' },
+      });
+      await handler(req, res);
+      expect(res.getStatus()).toBe(429);
+    });
+  });
+
+  describe('action: create-team rate limit', () => {
+    it('enforces rate limit on create-team requests', async () => {
+      for (let i = 0; i < 10; i++) {
+        const { req, res } = createReqRes({
+          body: { action: 'create-team', name: 'x', password: '123' },
+          headers: { 'x-forwarded-for': '8.8.8.8' },
+        });
+        await handler(req, res);
+        expect(res.getStatus()).toBe(400);
+      }
+
+      const { req, res } = createReqRes({
+        body: { action: 'create-team', name: 'Valid Team', password: 'password123' },
+        headers: { 'x-forwarded-for': '8.8.8.8' },
+      });
+      await handler(req, res);
+      expect(res.getStatus()).toBe(429);
+    });
   });
 
   describe('action: logout', () => {

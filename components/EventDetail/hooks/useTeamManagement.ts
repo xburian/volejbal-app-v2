@@ -1,7 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { SportEvent, Participant, SportConfig, TeamMember } from '@/types.ts';
 import { balanceTeams } from '@/utils/teamBalancer.ts';
 import { pickRandomTeamNames, updateTeamsForParticipantChange } from '../teamUtils';
+
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
 interface UseTeamManagementProps {
   event: SportEvent;
@@ -22,11 +31,16 @@ export function useTeamManagement({
 }: UseTeamManagementProps) {
   const [editingTeamNameIdx, setEditingTeamNameIdx] = useState<0 | 1 | null>(null);
   const [tempTeamName, setTempTeamName] = useState('');
+  const lastAutoShuffleKeyRef = useRef<string | null>(null);
 
   const minPlayersForTeams = sportConfig.teamSize !== null ? sportConfig.teamSize * 2 : 2;
   const canShuffleTeams = joinedParticipants.length >= minPlayersForTeams;
+  const joinedIdsSignature = useMemo(
+    () => joinedParticipants.map(p => p.userId).sort().join(','),
+    [joinedParticipants],
+  );
 
-  const shuffleTeams = async () => {
+  const shuffleTeams = useCallback(async () => {
     const teamSize = sportConfig.teamSize;
 
     // Pass current teams so the balancer avoids producing the same split
@@ -39,7 +53,7 @@ export function useTeamManagement({
     if (balanced) {
       newTeams = balanced;
     } else {
-      const shuffled = [...joinedParticipants].sort(() => Math.random() - 0.5);
+      const shuffled = shuffleArray(joinedParticipants);
       if (teamSize !== null) {
         newTeams = [
           shuffled.slice(0, teamSize).map(p => ({ userId: p.userId, name: p.name, photoUrl: p.photoUrl })),
@@ -63,7 +77,7 @@ export function useTeamManagement({
     const newTeamNames = pickRandomTeamNames();
     onScoreReset();
     onUpdate({ ...event, teams: newTeams, teamNames: newTeamNames, winningTeam: undefined, score: undefined, gameHistory: history });
-  };
+  }, [allEvents, event, joinedParticipants, onScoreReset, onUpdate, sportConfig.teamSize]);
 
   const setWinner = (teamIdx: 0 | 1) => {
     onUpdate({ ...event, winningTeam: teamIdx });
@@ -75,8 +89,10 @@ export function useTeamManagement({
   };
 
   const handleSaveTeamName = () => {
-    if (editingTeamNameIdx === null || !event.teamNames) return;
-    const newNames: [string, string] = [...event.teamNames] as [string, string];
+    if (editingTeamNameIdx === null) return;
+    const newNames: [string, string] = event.teamNames
+      ? [...event.teamNames] as [string, string]
+      : ['Tým 1', 'Tým 2'];
     newNames[editingTeamNameIdx] = tempTeamName.trim() || newNames[editingTeamNameIdx];
     onUpdate({ ...event, teamNames: newNames });
     setEditingTeamNameIdx(null);
@@ -91,9 +107,15 @@ export function useTeamManagement({
   // Auto-generate/update teams when participants change
   useEffect(() => {
     const hasValidTeams = Array.isArray(event.teams) && event.teams.length >= 2;
+    const shuffleKey = `${event.id}:${joinedIdsSignature}`;
+
     if (!hasValidTeams && joinedParticipants.length >= minPlayersForTeams) {
-      shuffleTeams();
+      if (lastAutoShuffleKeyRef.current !== shuffleKey) {
+        lastAutoShuffleKeyRef.current = shuffleKey;
+        shuffleTeams();
+      }
     } else if (hasValidTeams) {
+      lastAutoShuffleKeyRef.current = null;
       const updatedTeams = updateTeamsForParticipantChange(event.teams!, joinedParticipants, sportConfig);
       if (updatedTeams === null) {
         onUpdate({ ...event, teams: undefined, teamNames: undefined, winningTeam: undefined });
@@ -105,7 +127,7 @@ export function useTeamManagement({
         }
       }
     }
-  }, [event.id, joinedParticipants.length]);
+  }, [event, joinedIdsSignature, joinedParticipants, minPlayersForTeams, onUpdate, shuffleTeams, sportConfig]);
 
   return {
     shuffleTeams,

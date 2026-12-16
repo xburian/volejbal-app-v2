@@ -125,6 +125,10 @@ export function useDataLoading({ currentUser }: UseDataLoadingProps) {
     setEvents((await storage.updateEvent(updatedEvent)) ?? []);
   }, []);
 
+  const updateEventLocal = useCallback((updatedEvent: SportEvent) => {
+    setEvents(prev => prev.map(e => (e.id === updatedEvent.id ? updatedEvent : e)));
+  }, []);
+
   const deleteEvent = useCallback(async (id: string) => {
     setIsLoading(true);
     const updatedList = await storage.deleteEvent(id);
@@ -149,6 +153,7 @@ export function useDataLoading({ currentUser }: UseDataLoadingProps) {
     createEvent,
     createEventsBatch,
     updateEvent,
+    updateEventLocal,
     deleteEvent,
   };
 }

@@ -29,6 +29,7 @@ interface EventDetailProps {
   allEvents: SportEvent[];
   allUsers?: User[];
   onUpdate: (updatedEvent: SportEvent) => void;
+  onLocalUpdate?: (updatedEvent: SportEvent) => void;
   onDelete: (id: string) => void;
 }
 
@@ -40,6 +41,7 @@ export const EventDetail: React.FC<EventDetailProps> = ({
   allEvents = [],
   allUsers = [],
   onUpdate,
+  onLocalUpdate,
   onDelete,
 }) => {
   // ── Cost, location & time editing state (small enough to stay inline) ──
@@ -77,8 +79,14 @@ export const EventDetail: React.FC<EventDetailProps> = ({
     },
     [event.participants],
   );
-  const joinedParticipants = sortedParticipants.filter(p => p.status === 'joined');
-  const waitlistedParticipants = sortedParticipants.filter(p => p.status === 'waitlist');
+  const joinedParticipants = useMemo(
+    () => sortedParticipants.filter(p => p.status === 'joined'),
+    [sortedParticipants],
+  );
+  const waitlistedParticipants = useMemo(
+    () => sortedParticipants.filter(p => p.status === 'waitlist'),
+    [sortedParticipants],
+  );
   const countJoined = joinedParticipants.length;
   const costPerPerson = countJoined > 0 ? Math.ceil(event.totalCost / countJoined) : 0;
   const isAtCapacity = countJoined >= sportConfig.maxPlayers;
@@ -114,7 +122,7 @@ export const EventDetail: React.FC<EventDetailProps> = ({
     onScoreReset: scoreTracking.resetScores,
   });
 
-  const participants = useParticipants({ event, currentUser, sportConfig, onUpdate });
+  const participants = useParticipants({ event, currentUser, sportConfig, onUpdate, onLocalUpdate });
 
   const photoUpload = usePhotoUpload({
     currentUser,

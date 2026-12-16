@@ -12,6 +12,6 @@
     "declaration": true,
     "composite": true
   },
-  "include": ["api/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
+  "include": ["api/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "types.ts", "services/statsEngine.ts"]
 }
 

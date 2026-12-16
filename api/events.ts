@@ -137,13 +137,22 @@ async function handleGet(res: ApiResponse, teamId: string) {
 
 // POST /api/events or /api/events-batch — create event(s) for team
 async function handlePost(req: ApiRequest, res: ApiResponse, teamId: string) {
-  if (req.body?.events || Array.isArray(req.body) || (req.url && req.url.includes('events-batch'))) {
+  const body = req.body || {};
+  if (body?.events || Array.isArray(req.body) || (req.url && req.url.includes('events-batch'))) {
     return await handleBatchPost(req, res, teamId);
   }
 
-  const { participants: _participants, ...eventData } = req.body || {};
+  const { participants: _participants, ...eventData } = body;
 
-  if (!eventData.id) {
+  if (eventData.id) {
+    const existing = await redis.get(`event:${eventData.id}`);
+    if (existing) {
+      const isTeamEvent = await redis.sismember(`team:${teamId}:events`, eventData.id);
+      if (!isTeamEvent) {
+        return res.status(409).json({ error: 'Událost s tímto ID již existuje v jiném týmu.' });
+      }
+    }
+  } else {
     eventData.id = generateId();
   }
 
@@ -184,9 +193,20 @@ async function handleBatchPost(req: ApiRequest, res: ApiResponse, teamId: string
   // Normalize and validate each event
   const normalizedEvents: any[] = [];
   for (const event of events) {
+    if (!event || typeof event !== 'object') {
+      return res.status(400).json({ error: 'Each event must be an object' });
+    }
     const { participants: _participants, ...eventData } = event;
 
-    if (!eventData.id) {
+    if (eventData.id) {
+      const existing = await redis.get(`event:${eventData.id}`);
+      if (existing) {
+        const isTeamEvent = await redis.sismember(`team:${teamId}:events`, eventData.id);
+        if (!isTeamEvent) {
+          return res.status(409).json({ error: 'Událost s tímto ID již existuje v jiném týmu.' });
+        }
+      }
+    } else {
       eventData.id = generateId();
     }
 
@@ -217,7 +237,7 @@ async function handleBatchPost(req: ApiRequest, res: ApiResponse, teamId: string
 
 // PUT /api/events — update event
 async function handlePut(req: ApiRequest, res: ApiResponse, teamId: string) {
-  const { participants: _participants, ...eventData } = req.body;
+  const { participants: _participants, ...eventData } = req.body || {};
 
   if (!eventData.id) {
     return res.status(400).json({ error: 'Event ID is required' });
@@ -259,6 +279,16 @@ async function handleDelete(req: ApiRequest, res: ApiResponse, teamId: string) {
     return res.status(400).json({ error: 'Event ID is required' });
   }
 
+  // Verify ownership before deleting
+  const isTeamEvent = await redis.sismember(`team:${teamId}:events`, id);
+  if (!isTeamEvent) {
+    const existing = await redis.get(`event:${id}`);
+    if (!existing) {
+      return res.status(404).json({ error: 'Event not found' });
+    }
+    return res.status(403).json({ error: 'Tato událost nepatří do vašeho týmu.' });
+  }
+
   // 1. Delete event from sets and keys
   await redis.del(`event:${id}`);
   await redis.srem(`team:${teamId}:events`, id);
@@ -268,12 +298,15 @@ async function handleDelete(req: ApiRequest, res: ApiResponse, teamId: string) {
   // 2. Cascade delete attendance records for this event
   const attendanceKeys = await redis.smembers(`attendance:event:${id}`);
   if (attendanceKeys && attendanceKeys.length > 0) {
+    const prefix = `${id}_`;
     const pipeline = redis.pipeline();
     for (const key of attendanceKeys) {
-      // key format: "eventId_userId" — extract userId
-      const userId = (key as string).replace(`${id}_`, '');
-      pipeline.del(`attendance:${key}`);
-      pipeline.srem(`attendance:user:${userId}`, key);
+      const keyStr = String(key);
+      pipeline.del(`attendance:${keyStr}`);
+      if (keyStr.startsWith(prefix)) {
+        const userId = keyStr.slice(prefix.length);
+        pipeline.srem(`attendance:user:${userId}`, keyStr);
+      }
     }
     await pipeline.exec();
   }

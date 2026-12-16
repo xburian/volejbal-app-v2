@@ -297,4 +297,63 @@ describe('API /api/users handler', () => {
     expect(updateRes.getStatus()).toBe(403);
     expect(updateRes.getJson().error).toBe('Tento uživatel nepatří do vašeho týmu.');
   });
+
+  it('rejects deleting a user from another team with 403 and missing user with 404', async () => {
+    const { req: createReq, res: createRes } = createReqRes({
+      method: 'POST',
+      body: { name: 'Team1 Only' },
+      token: team1Token,
+    });
+    await handler(createReq, createRes);
+    const user = createRes.getJson();
+
+    const { req: delOtherReq, res: delOtherRes } = createReqRes({
+      method: 'DELETE',
+      query: { id: user.id },
+      token: team2Token,
+    });
+    await handler(delOtherReq, delOtherRes);
+    expect(delOtherRes.getStatus()).toBe(403);
+    expect(await mockRedisInstance.get(`user:${user.id}`)).not.toBeNull();
+
+    const { req: delMissingReq, res: delMissingRes } = createReqRes({
+      method: 'DELETE',
+      query: { id: 'does-not-exist' },
+      token: team2Token,
+    });
+    await handler(delMissingReq, delMissingRes);
+    expect(delMissingRes.getStatus()).toBe(404);
+  });
+
+  it('prevents cross-tenant user overwrite via client-supplied id with 409', async () => {
+    const { req: req1, res: res1 } = createReqRes({
+      method: 'POST',
+      body: { id: 'shared-u1', name: 'Original' },
+      token: team1Token,
+    });
+    await handler(req1, res1);
+    expect(res1.getStatus()).toBe(201);
+
+    const { req: req2, res: res2 } = createReqRes({
+      method: 'POST',
+      body: { id: 'shared-u1', name: 'Hijacker' },
+      token: team2Token,
+    });
+    await handler(req2, res2);
+    expect(res2.getStatus()).toBe(409);
+  });
+
+  it('uses anchored suffix when cascading attendance deletion for a user', async () => {
+    await mockRedisInstance.set('user:u1', JSON.stringify({ id: 'u1', name: 'U1', teamId: 'team-1' }));
+    await mockRedisInstance.sadd('team:team-1:users', 'u1');
+    const compositeKey = 'ev_u1_part_u1';
+    await mockRedisInstance.set(`attendance:${compositeKey}`, JSON.stringify({ eventId: 'ev_u1_part', userId: 'u1' }));
+    await mockRedisInstance.sadd('attendance:user:u1', compositeKey);
+    await mockRedisInstance.sadd('attendance:event:ev_u1_part', compositeKey);
+
+    const { req, res } = createReqRes({ method: 'DELETE', query: { id: 'u1' }, token: team1Token });
+    await handler(req, res);
+    expect(res.getStatus()).toBe(200);
+    expect(await mockRedisInstance.smembers('attendance:event:ev_u1_part')).toEqual([]);
+  });
 });

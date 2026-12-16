@@ -74,15 +74,16 @@ async function handleGet(res: ApiResponse, teamId: string) {
 
 // POST /api/bank-accounts — create personal bank account { ownerName, accountNumber, userId }
 async function handlePost(req: ApiRequest, res: ApiResponse, teamId: string) {
-  const { ownerName, accountNumber, userId } = req.body;
+  const body = req.body || {};
+  const { ownerName, accountNumber, userId } = body;
 
-  if (!ownerName || !ownerName.trim()) {
+  if (!ownerName || typeof ownerName !== 'string' || !ownerName.trim()) {
     return res.status(400).json({ error: 'Jméno vlastníka je povinné.' });
   }
-  if (!accountNumber || !accountNumber.trim()) {
+  if (!accountNumber || typeof accountNumber !== 'string' || !accountNumber.trim()) {
     return res.status(400).json({ error: 'Číslo účtu je povinné.' });
   }
-  if (!userId) {
+  if (!userId || typeof userId !== 'string') {
     return res.status(400).json({ error: 'userId je povinné.' });
   }
 
