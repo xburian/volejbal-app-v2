@@ -92,10 +92,21 @@ async function handleGet(req: ApiRequest, res: ApiResponse, teamId: string) {
 
 // POST /api/users — create user { name, photoUrl? }
 async function handlePost(req: ApiRequest, res: ApiResponse, teamId: string) {
-  const { id, name, photoUrl } = req.body;
+  const body = req.body || {};
+  const { id, name, photoUrl } = body;
 
-  if (!name || !name.trim()) {
+  if (!name || typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'Name is required' });
+  }
+
+  if (id) {
+    const existingUser = await redis.get(`user:${id}`);
+    if (existingUser) {
+      const isMember = await redis.sismember(`team:${teamId}:users`, id);
+      if (!isMember) {
+        return res.status(409).json({ error: 'Uživatel s tímto ID již existuje v jiném týmu.' });
+      }
+    }
   }
 
   // Check for duplicate name WITHIN the team
@@ -111,7 +122,7 @@ async function handlePost(req: ApiRequest, res: ApiResponse, teamId: string) {
   };
 
   // If photoUrl is base64, store separately and use a lightweight URL
-  if (photoUrl && photoUrl.startsWith('data:')) {
+  if (photoUrl && typeof photoUrl === 'string' && photoUrl.startsWith('data:')) {
     await redis.set(`photo:${newUser.id}`, photoUrl);
     newUser.photoUrl = `/api/photos?id=${newUser.id}&v=${Date.now()}`;
   } else if (photoUrl) {
@@ -126,7 +137,7 @@ async function handlePost(req: ApiRequest, res: ApiResponse, teamId: string) {
 
 // PUT /api/users — update user { id, ...updates }
 async function handlePut(req: ApiRequest, res: ApiResponse, teamId: string) {
-  const { id, ...updates } = req.body;
+  const { id, ...updates } = req.body || {};
 
   if (!id) {
     return res.status(400).json({ error: 'User ID is required' });
@@ -159,6 +170,16 @@ async function handleDelete(req: ApiRequest, res: ApiResponse, teamId: string) {
     return res.status(400).json({ error: 'User ID is required' });
   }
 
+  // Verify ownership before deleting
+  const isMember = await redis.sismember(`team:${teamId}:users`, id);
+  if (!isMember) {
+    const existing = await redis.get(`user:${id}`);
+    if (!existing) {
+      return res.status(404).json({ error: 'Uživatel nenalezen.' });
+    }
+    return res.status(403).json({ error: 'Tento uživatel nepatří do vašeho týmu.' });
+  }
+
   // 1. Delete user from Redis sets
   await redis.del(`user:${id}`);
   await redis.srem(`team:${teamId}:users`, id);
@@ -169,12 +190,15 @@ async function handleDelete(req: ApiRequest, res: ApiResponse, teamId: string) {
   // 3. Cascade delete attendance records for this user
   const attendanceKeys = await redis.smembers(`attendance:user:${id}`);
   if (attendanceKeys && attendanceKeys.length > 0) {
+    const suffix = `_${id}`;
     const pipeline = redis.pipeline();
     for (const key of attendanceKeys) {
-      // key format: "eventId_userId" — extract eventId
-      const eventId = (key as string).replace(`_${id}`, '');
-      pipeline.del(`attendance:${key}`);
-      pipeline.srem(`attendance:event:${eventId}`, key);
+      const keyStr = String(key);
+      pipeline.del(`attendance:${keyStr}`);
+      if (keyStr.endsWith(suffix)) {
+        const eventId = keyStr.slice(0, keyStr.length - suffix.length);
+        pipeline.srem(`attendance:event:${eventId}`, keyStr);
+      }
     }
     await pipeline.exec();
   }

@@ -113,6 +113,12 @@ async function handlePost(req: ApiRequest, res: ApiResponse) {
 
 // POST /api/teams or POST /api/auth { action: 'create-team', name, password }
 async function handleCreateTeam(req: ApiRequest, res: ApiResponse) {
+  const ip = getClientIp(req);
+  const allowed = await checkRateLimit(redis, ip, 10, 60);
+  if (!allowed) {
+    return res.status(429).json({ error: 'Příliš mnoho požadavků. Zkuste to za minutu.' });
+  }
+
   const body = getParsedBody(req);
   const { name, password } = body || {};
 
@@ -291,6 +297,12 @@ async function handleLogin(req: ApiRequest, res: ApiResponse) {
 
 // POST /api/auth { action: 'refresh', refreshToken }
 async function handleRefresh(req: ApiRequest, res: ApiResponse) {
+  const ip = getClientIp(req);
+  const allowed = await checkRateLimit(redis, ip, 10, 60);
+  if (!allowed) {
+    return res.status(429).json({ error: 'Příliš mnoho požadavků. Zkuste to za minutu.' });
+  }
+
   const body = getParsedBody(req);
   const { refreshToken } = body;
   if (!refreshToken || typeof refreshToken !== 'string') {

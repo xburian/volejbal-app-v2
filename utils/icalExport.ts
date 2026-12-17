@@ -8,6 +8,7 @@ import { startOfDay } from 'date-fns';
 function escapeICalText(text: string): string {
   return text
     .replace(/\\/g, '\\\\')
+    .replace(/\r/g, '')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
     .replace(/\n/g, '\\n');
@@ -15,13 +16,15 @@ function escapeICalText(text: string): string {
 
 /**
  * Convert date + time strings to iCalendar DTSTART/DTEND format (local time).
- * date: 'YYYY-MM-DD', time: 'HH:MM'
+ * date: 'YYYY-MM-DD', time: 'HH:MM' or 'H:MM'
  * Returns 'YYYYMMDDTHHMMSS'
  */
 function toICalDateTime(date: string, time: string): string {
-  const [y, m, d] = date.split('-');
-  const [h, min] = time.split(':');
-  return `${y}${m}${d}T${h}${min}00`;
+  const [y, m = '01', d = '01'] = date.split('-');
+  const [rawH = '00', rawMin = '00'] = (time || '00:00').split(':');
+  const h = rawH.padStart(2, '0');
+  const min = rawMin.padStart(2, '0');
+  return `${y}${m.padStart(2, '0')}${d.padStart(2, '0')}T${h}${min}00`;
 }
 
 /**
@@ -49,7 +52,10 @@ function addHoursToICalDateTime(icalDt: string, hours: number): string {
  */
 export function generateICS(events: SportEvent[]): string {
   const today = startOfDay(new Date());
-  const upcoming = events.filter(e => new Date(e.date) >= today);
+  const upcoming = events.filter(e => {
+    const d = e.date.includes('T') ? new Date(e.date) : new Date(e.date + 'T00:00:00');
+    return d >= today;
+  });
 
   const vevents = upcoming.map(event => {
     const dtStart = toICalDateTime(event.date, event.time);

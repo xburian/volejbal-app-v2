@@ -32,7 +32,7 @@ const App: React.FC = () => {
   const { selectedEventId, setSelectedEventId, clearSelection, mobileView, setMobileView } = useUrlState();
   const {
     events, isLoading, isRefreshing, unpaidDebts, bankAccounts, setBankAccounts,
-    sportConfigs, setSportConfigs, users, loadEvents, loadUsers, refreshAll, createEvent, createEventsBatch, updateEvent, deleteEvent,
+    sportConfigs, setSportConfigs, users, loadEvents, loadUsers, refreshAll, createEvent, createEventsBatch, updateEvent, updateEventLocal, deleteEvent,
   } = useDataLoading({ currentUser });
 
   const [viewDate, setViewDate] = useState<Date>(new Date());
@@ -329,6 +329,7 @@ const App: React.FC = () => {
                   allEvents={events}
                   allUsers={users}
                   onUpdate={updateEvent}
+                  onLocalUpdate={updateEventLocal}
                   onDelete={handleRequestDelete}
                 />
               </ErrorBoundary>
@@ -543,7 +544,7 @@ const App: React.FC = () => {
           <StatsPage events={events} currentUser={currentUser} isLoading={isLoading} onClose={() => setShowStats(false)} sportConfigs={sportConfigs} />
         ) : selectedEvent ? (
           <ErrorBoundary fallbackMessage="Chyba při zobrazení detailu události">
-            <EventDetail event={selectedEvent} currentUser={currentUser} bankAccounts={bankAccounts} sportConfigs={sportConfigs} allEvents={events} allUsers={users} onUpdate={updateEvent} onDelete={handleRequestDelete} />
+            <EventDetail event={selectedEvent} currentUser={currentUser} bankAccounts={bankAccounts} sportConfigs={sportConfigs} allEvents={events} allUsers={users} onUpdate={updateEvent} onLocalUpdate={updateEventLocal} onDelete={handleRequestDelete} />
           </ErrorBoundary>
         ) : (
           <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-4 min-h-[50vh]">

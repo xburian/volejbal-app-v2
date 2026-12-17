@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { SportEvent } from '@/types.ts';
 
 interface UseScoreTrackingProps {
@@ -54,10 +54,10 @@ export function useScoreTracking({ event, onUpdate }: UseScoreTrackingProps) {
     setIsEditingScore(true);
   };
 
-  const resetScores = () => {
+  const resetScores = useCallback(() => {
     setSetScores([]);
     setIsEditingScore(false);
-  };
+  }, []);
 
   return {
     setScores,

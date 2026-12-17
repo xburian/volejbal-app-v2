@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { redis } from '../_utils/redis.js';
 import {
@@ -5,6 +6,7 @@ import {
   computeTeamCompactedStats,
   pruneExpiredTokens,
   pruneOrphanedPhotos,
+  withTeamLock,
 } from '../_utils/compactor.js';
 
 interface ApiRequest extends IncomingMessage {
@@ -28,7 +30,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const cronSecret = process.env.CRON_SECRET;
 
     if (process.env.NODE_ENV === 'production' || cronSecret) {
-      if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+      const expected = cronSecret ? `Bearer ${cronSecret}` : '';
+      const provided = typeof authHeader === 'string' ? authHeader : '';
+      const expectedBuf = Buffer.from(expected, 'utf8');
+      const providedBuf = Buffer.from(provided, 'utf8');
+      const isAuthorized =
+        Boolean(cronSecret) &&
+        expectedBuf.length === providedBuf.length &&
+        crypto.timingSafeEqual(expectedBuf, providedBuf);
+      if (!isAuthorized) {
         return res.status(401).json({ error: 'Neautorizováno: Neplatný nebo chybějící CRON_SECRET.' });
       }
     }
@@ -52,13 +62,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       try {
-        // A. Compact events older than 30 days
-        const compactResult = await compactTeamEvents(teamId, 30);
-        totalCompactedEvents += compactResult.compactedEventsCount;
-        totalPrunedAttendanceKeys += compactResult.prunedKeysCount;
+        await withTeamLock(teamId, async () => {
+          // A. Compact events older than 30 days
+          const compactResult = await compactTeamEvents(teamId, 30);
+          totalCompactedEvents += compactResult.compactedEventsCount;
+          totalPrunedAttendanceKeys += compactResult.prunedKeysCount;
 
-        // B. Recompute and cache statistics snapshot
-        await computeTeamCompactedStats(teamId);
+          // B. Recompute and cache statistics snapshot
+          await computeTeamCompactedStats(teamId);
+        });
 
         teamsProcessed++;
       } catch (err: any) {

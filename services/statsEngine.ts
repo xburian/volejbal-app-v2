@@ -1,4 +1,4 @@
-import { SportEvent, UserStats, GameRound, MonthlyTrend, Badge, DuoStats, LeaderboardEntry, PlayerFormTrend, NemesisData, EventHealthMetrics, ClutchData, SportConfig, TeamMember, PlayerActivityStatus } from '../types';
+import { SportEvent, UserStats, GameRound, MonthlyTrend, Badge, DuoStats, LeaderboardEntry, PlayerFormTrend, NemesisData, EventHealthMetrics, ClutchData, SportConfig, TeamMember, PlayerActivityStatus } from '../types.js';
 import { format } from 'date-fns';
 import { cs } from 'date-fns/locale';
 
@@ -322,13 +322,16 @@ export function computeClutchFactor(events: SportEvent[], userId: string): Clutc
       const myTeamIdx = round.teams[0].some(m => m.userId === userId) ? 0
         : round.teams[1].some(m => m.userId === userId) ? 1 : -1;
       if (myTeamIdx === -1) continue;
-      const isWin = myTeamIdx === round.winningTeam;
 
       for (const [s0, s1] of round.score) {
         if (s0 + s1 === 0) continue;
-        const margin = Math.abs(s0 - s1);
-        if (margin <= 2) { if (isWin) clutchWins++; else clutchLosses++; }
-        else { if (isWin) blowoutWins++; else blowoutLosses++; }
+        const myScore = myTeamIdx === 0 ? s0 : s1;
+        const oppScore = myTeamIdx === 0 ? s1 : s0;
+        if (myScore === oppScore) continue;
+        const setWon = myScore > oppScore;
+        const margin = Math.abs(myScore - oppScore);
+        if (margin <= 2) { if (setWon) clutchWins++; else clutchLosses++; }
+        else { if (setWon) blowoutWins++; else blowoutLosses++; }
       }
     }
   }
@@ -643,7 +646,7 @@ export function computeExtendedBadges(statsMap: Map<string, UserStats>, events: 
     for (const round of getAllRounds(event)) {
       if (round.winningTeam === undefined || !round.score || round.score.length < 2) continue;
       const [s0, s1] = round.score[0];
-      if (s0 + s1 === 0) continue;
+      if (s0 + s1 === 0 || s0 === s1) continue;
       const set1Loser = s0 > s1 ? 1 : 0;
       if (set1Loser === round.winningTeam) {
         for (const m of round.teams[round.winningTeam]) {

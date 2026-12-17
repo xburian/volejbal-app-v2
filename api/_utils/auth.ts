@@ -1,15 +1,18 @@
 import crypto from 'node:crypto';
 
 function getSecret(): string {
-  return (
+  const secret =
     process.env.AUTH_SECRET ||
     process.env.JWT_SECRET ||
     process.env.VOLEJBAL_KV_REST_API_TOKEN ||
     process.env.volejbal_KV_REST_API_TOKEN ||
     process.env.KV_REST_API_TOKEN ||
-    process.env.UPSTASH_REDIS_REST_TOKEN ||
-    'fallback-dev-secret-do-not-use-in-production'
-  );
+    process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('AUTH_SECRET (or KV_REST_API_TOKEN) must be configured in production');
+  }
+  return 'fallback-dev-secret-do-not-use-in-production';
 }
 
 /**
@@ -53,18 +56,19 @@ export function createAccessToken(payload: { teamId: string; teamName: string })
  * Verify an access token and extract team payload
  */
 export function verifyAccessToken(token: string): { teamId: string; teamName: string } | null {
+  const secret = getSecret();
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
     const [header, body, signature] = parts;
-    const expectedSignature = crypto.createHmac('sha256', getSecret()).update(`${header}.${body}`).digest('base64url');
+    const expectedSignature = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
     const sigBuf = Buffer.from(signature);
     const expBuf = Buffer.from(expectedSignature);
     if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
       return null;
     }
     const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf-8'));
-    if (data.exp && data.exp < Math.floor(Date.now() / 1000)) {
+    if (typeof data.exp !== 'number' || !Number.isFinite(data.exp) || data.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
     if (!data.teamId || !data.teamName) {
@@ -115,6 +119,11 @@ export async function checkRateLimit(redis: any, ip: string, limit = 10, windowS
     const count = await redis.incr(key);
     if (count === 1) {
       await redis.expire(key, windowSeconds);
+    } else if (typeof redis.ttl === 'function') {
+      const ttl = await redis.ttl(key);
+      if (ttl === -1) {
+        await redis.expire(key, windowSeconds);
+      }
     }
     return count <= limit;
   } catch {

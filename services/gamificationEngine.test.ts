@@ -274,4 +274,122 @@ describe('Gamification Engine: Quests & Milestones', () => {
     const cleanSheetQuest = quests.find(q => q.id === 'quest-clean-sheet');
     expect(cleanSheetQuest?.isCompleted).toBe(true);
   });
+
+  it('shows 0 progress on quest-clean-sheet when user has 0 joined events', () => {
+    const quests = generateActiveQuests([], 'u1');
+    const cleanSheetQuest = quests.find(q => q.id === 'quest-clean-sheet');
+    expect(cleanSheetQuest?.progress).toBe(0);
+    expect(cleanSheetQuest?.goal).toBe(1);
+    expect(cleanSheetQuest?.isCompleted).toBe(false);
+  });
+});
+
+describe('Gamification Engine: Regression Fixes', () => {
+  it('guards calculateLevelFromTotalXp against Infinity and NaN', () => {
+    const infRes = calculateLevelFromTotalXp(Infinity);
+    expect(infRes.currentLevel).toBe(1);
+    expect(infRes.xpInCurrentLevel).toBe(0);
+
+    const nanRes = calculateLevelFromTotalXp(NaN);
+    expect(nanRes.currentLevel).toBe(1);
+    expect(nanRes.nextLevelDeficit).toBe(150);
+  });
+
+  it('awards 25 XP setsPlayed fallback plus matchWon on scoreless rounds', () => {
+    const event: SportEvent = {
+      id: 'ev-scoreless',
+      title: 'Volejbal',
+      date: '2026-01-10',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 1000,
+      accountNumber: '123/0100',
+      participants: [{ userId: 'u1', name: 'Lukáš', status: 'joined', hasPaid: false }],
+      teams: [[{ userId: 'u1', name: 'Lukáš' }], [{ userId: 'u2', name: 'Petr' }]],
+      winningTeam: 0,
+    };
+
+    const res = calculateEventXp(event, 'u1', 0);
+    expect(res.details.setsPlayed).toBe(25);
+    expect(res.details.matchWon).toBe(30);
+    expect(res.xp).toBe(155); // 100 attendance + 25 setsPlayed + 30 matchWon
+  });
+
+  it('stacks Fair Play and Ironman awards independently (+60 XP total)', () => {
+    const event: SportEvent = {
+      id: 'ev-awards',
+      title: 'Volejbal',
+      date: '2026-01-10',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 1000,
+      accountNumber: '123/0100',
+      participants: [{ userId: 'u1', name: 'Lukáš', status: 'joined', hasPaid: false }],
+      eventAwards: {
+        fairPlayUserId: 'u1',
+        ironmanUserId: 'u1',
+      },
+    };
+
+    const res = calculateEventXp(event, 'u1', 0);
+    expect(res.details.fairPlayAward).toBe(30);
+    expect(res.details.ironmanAward).toBe(30);
+    expect(res.xp).toBe(185); // 100 + 25 + 30 + 30
+  });
+
+  it('passes streakBeforeEvent (not post-increment streak) to calculateEventXp', () => {
+    const makePast = (id: string, date: string): SportEvent => ({
+      id,
+      date,
+      time: '18:00',
+      title: 'Volejbal',
+      location: 'Hala',
+      totalCost: 1000,
+      accountNumber: '123/0100',
+      participants: [{ userId: 'u1', name: 'Lukáš', status: 'joined', hasPaid: false }],
+    });
+
+    // 3 joined events:
+    // Event 1: streakBeforeEvent=0 -> 125 XP (no On-Fire)
+    // Event 2: streakBeforeEvent=1 -> 125 XP (no On-Fire)
+    // Event 3: streakBeforeEvent=2 -> 125 XP (no On-Fire yet; On-Fire applies starting from 4th event when streakBeforeEvent >= 3)
+    const threeEvents = [
+      makePast('e1', '2026-01-01'),
+      makePast('e2', '2026-01-03'),
+      makePast('e3', '2026-01-05'),
+    ];
+    const state3 = computePlayerGamification(threeEvents, 'u1');
+    expect(state3.totalXp).toBe(375);
+
+    // 4th event has streakBeforeEvent=3 -> gets +10% On-Fire bonus (125 + 13 = 138)
+    const fourEvents = [...threeEvents, makePast('e4', '2026-01-07')];
+    const state4 = computePlayerGamification(fourEvents, 'u1');
+    expect(state4.totalXp).toBe(513);
+  });
+
+  it('orders gameHistory before current round when hitting MAX_SETS_COUNTED', () => {
+    const event: SportEvent = {
+      id: 'ev-rounds',
+      title: 'Volejbal',
+      date: '2026-01-10',
+      time: '18:00',
+      location: 'Hala',
+      totalCost: 1000,
+      accountNumber: '123/0100',
+      participants: [{ userId: 'u1', name: 'Lukáš', status: 'joined', hasPaid: false }],
+      gameHistory: [
+        {
+          teams: [[{ userId: 'u1', name: 'Lukáš' }], [{ userId: 'u2', name: 'Petr' }]],
+          winningTeam: 0,
+          score: [[25, 20], [25, 20], [25, 20], [25, 20], [25, 20]], // 5 wins
+        },
+      ],
+      teams: [[{ userId: 'u1', name: 'Lukáš' }], [{ userId: 'u2', name: 'Petr' }]],
+      winningTeam: 1,
+      score: [[10, 25]], // current round loss should not preempt earlier 5 sets
+    };
+
+    const res = calculateEventXp(event, 'u1', 0);
+    expect(res.details.setsWon).toBe(75); // all 5 sets from gameHistory won
+  });
 });

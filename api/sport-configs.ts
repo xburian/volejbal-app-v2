@@ -23,10 +23,10 @@ const DEFAULT_SPORT_CONFIGS = [
 
 function normalizeConfigs(configs: any[]) {
   return configs
-    .filter((c: any) => VALID_SPORT_TYPES.includes(c.type))
+    .filter((c: any) => c && typeof c === 'object' && VALID_SPORT_TYPES.includes(c.type))
     .map((c: any) => {
       const def = DEFAULT_SPORT_CONFIGS.find(d => d.type === c.type);
-      const maxPlayers = Math.max(2, Number(c.maxPlayers) || def?.maxPlayers || 2);
+      const maxPlayers = Math.max(1, Number(c.maxPlayers) || def?.maxPlayers || 1);
       const rawMin = Number(c.minPlayers ?? def?.minPlayers ?? 2);
       const minPlayers = Math.min(maxPlayers, Math.max(1, Number.isFinite(rawMin) && rawMin > 0 ? rawMin : (def?.minPlayers ?? 2)));
       return { ...c, maxPlayers, minPlayers };

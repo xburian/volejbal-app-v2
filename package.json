@@ -24,7 +24,6 @@
   "dependencies": {
     "@upstash/redis": "^1.41.1",
     "date-fns": "^4.4.0",
-    "jimp": "^2.2.0",
     "lucide-react": "^1.81.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -48,6 +47,7 @@
     "firebase": "^13.4.0",
     "globals": "^17.14.0",
     "husky": "^9.1.7",
+    "jimp": "^2.2.0",
     "jsdom": "^31.0.1",
     "lint-staged": "^17.6.2",
     "tsx": "^4.22.4",

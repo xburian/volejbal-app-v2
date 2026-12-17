@@ -8,9 +8,11 @@ interface UseParticipantsProps {
   currentUser: User;
   sportConfig: SportConfig;
   onUpdate: (event: SportEvent) => void;
+  onLocalUpdate?: (event: SportEvent) => void;
 }
 
-export function useParticipants({ event, currentUser, sportConfig, onUpdate }: UseParticipantsProps) {
+export function useParticipants({ event, currentUser, sportConfig, onUpdate, onLocalUpdate }: UseParticipantsProps) {
+  const applyLocalUpdate = onLocalUpdate ?? onUpdate;
   const [isLoading, setIsLoading] = useState(false);
   const [isMarkingAllPaid, setIsMarkingAllPaid] = useState(false);
   const [savingUsers, setSavingUsers] = useState<Set<string>>(new Set());
@@ -24,15 +26,19 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
 
   const refreshEventData = async () => {
     setIsLoading(true);
-    const allEvents = await storage.getEvents();
-    const refreshed = allEvents.find(e => e.id === event.id);
-    if (refreshed) {
-      onUpdate(refreshed);
+    try {
+      const allEvents = await storage.getEvents();
+      const refreshed = allEvents.find(e => e.id === event.id);
+      if (refreshed) {
+        applyLocalUpdate(refreshed);
+      }
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   };
 
   const handleStatusChange = async (userId: string, status: Participant['status']) => {
+    setCapacityError(null);
     let effectiveStatus = status;
     if (status === 'joined') {
       const currentJoined = event.participants.filter(p => p.status === 'joined');
@@ -43,7 +49,6 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
         setTimeout(() => setCapacityError(null), 3000);
       }
     }
-    setCapacityError(null);
 
     const prevParticipants = event.participants;
     const existing = prevParticipants.find(p => p.userId === userId);
@@ -61,14 +66,15 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
     }
 
     // Auto-promote first waitlisted user when someone leaves/declines
+    let promotedUserId: string | null = null;
     if ((status === 'declined' || status === 'maybe') && existing?.status === 'joined') {
       const waitlisted = optimisticParticipants.filter(p => p.status === 'waitlist');
       if (waitlisted.length > 0) {
         const promoted = waitlisted[0];
+        promotedUserId = promoted.userId;
         optimisticParticipants = optimisticParticipants.map(p =>
           p.userId === promoted.userId ? { ...p, status: 'joined' as const } : p
         );
-        storage.updateAttendance(event.id, promoted.userId, 'joined').catch(() => {});
       }
     }
 
@@ -85,16 +91,19 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
         teamUpdates.teams = updatedTeams;
       }
     }
-    onUpdate({ ...event, participants: optimisticParticipants, ...teamUpdates });
+    applyLocalUpdate({ ...event, participants: optimisticParticipants, ...teamUpdates });
     startSaving(userId);
 
     try {
       await storage.updateAttendance(event.id, userId, effectiveStatus);
+      if (promotedUserId) {
+        await storage.updateAttendance(event.id, promotedUserId, 'joined').catch(() => {});
+      }
       const allEvents = await storage.getEvents();
       const refreshed = allEvents.find(e => e.id === event.id);
-      if (refreshed) onUpdate(refreshed);
+      if (refreshed) applyLocalUpdate(refreshed);
     } catch {
-      onUpdate({ ...event, participants: prevParticipants });
+      applyLocalUpdate({ ...event, participants: prevParticipants });
     } finally {
       stopSaving(userId);
     }
@@ -108,13 +117,13 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
     const optimisticParticipants = prevParticipants.map(p =>
       p.userId === userId ? { ...p, hasPaid: !currentStatus } : p
     );
-    onUpdate({ ...event, participants: optimisticParticipants });
+    applyLocalUpdate({ ...event, participants: optimisticParticipants });
     startSaving(userId);
 
     try {
       await storage.updateAttendance(event.id, userId, participant.status, !currentStatus);
     } catch {
-      onUpdate({ ...event, participants: prevParticipants });
+      applyLocalUpdate({ ...event, participants: prevParticipants });
     } finally {
       stopSaving(userId);
     }
@@ -131,7 +140,7 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
       p.status === 'joined' && unpaidSet.has(p.userId) ? { ...p, hasPaid: true } : p
     );
 
-    onUpdate({ ...event, participants: optimisticParticipants });
+    applyLocalUpdate({ ...event, participants: optimisticParticipants });
     setIsMarkingAllPaid(true);
     setSavingUsers(prev => {
       const next = new Set(prev);
@@ -142,7 +151,7 @@ export function useParticipants({ event, currentUser, sportConfig, onUpdate }: U
     try {
       await storage.markAllParticipantsPaid(event.id, unpaidIds);
     } catch {
-      onUpdate({ ...event, participants: prevParticipants });
+      applyLocalUpdate({ ...event, participants: prevParticipants });
     } finally {
       setIsMarkingAllPaid(false);
       setSavingUsers(prev => {

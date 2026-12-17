@@ -5,12 +5,15 @@ import {
   SportEvent,
   User,
   SportType,
+  SportConfig,
+  DEFAULT_SPORT_CONFIGS,
   CompactedStats,
   SportStatsBundle,
   PlayerFormTrend,
   NemesisData,
   ClutchData,
   UserStats,
+  Participant,
 } from '../../types.js';
 import {
   computeUserStats,
@@ -92,6 +95,47 @@ export async function getTeamUsersMap(teamId: string, redisClient = defaultRedis
 }
 
 /**
+ * Merge embedded participants and live attendance records while preserving
+ * immutable metadata such as firstJoinedAt and kudosReceived.
+ */
+function mergeEventParticipants(
+  embeddedParticipants: Participant[],
+  liveRecords: any[],
+  usersMap: Record<string, User>
+): Participant[] {
+  const mergedMap = new Map<string, Participant>();
+
+  for (const p of embeddedParticipants) {
+    const user = usersMap[p.userId];
+    mergedMap.set(p.userId, {
+      ...p,
+      name: user ? user.name : p.name,
+      photoUrl: user ? user.photoUrl : p.photoUrl,
+    });
+  }
+
+  for (const record of liveRecords) {
+    const user = usersMap[record.userId];
+    const prev = mergedMap.get(record.userId);
+    const firstJoinedAt = record.firstJoinedAt ?? prev?.firstJoinedAt;
+    const kudosReceived = record.kudosReceived ?? prev?.kudosReceived;
+
+    const merged: Participant = {
+      userId: record.userId,
+      name: user ? user.name : prev?.name || 'Neznámý',
+      photoUrl: user ? user.photoUrl : prev?.photoUrl,
+      status: record.status,
+      hasPaid: Boolean(record.hasPaid),
+      ...(firstJoinedAt !== undefined ? { firstJoinedAt } : {}),
+      ...(kudosReceived !== undefined ? { kudosReceived } : {}),
+    };
+    mergedMap.set(record.userId, merged);
+  }
+
+  return Array.from(mergedMap.values());
+}
+
+/**
  * Compacts a single past event:
  * - Embeds current participants into event object
  * - Sets isCompacted: true and compactedAt
@@ -101,22 +145,27 @@ export async function compactSingleEvent(
   eventId: string,
   teamId: string,
   redisClient = defaultRedis,
-  preloadedUsersMap?: Record<string, User>
+  preloadedUsersMap?: Record<string, User>,
+  preloadedEvent?: SportEvent
 ): Promise<{ success: boolean; prunedKeysCount: number }> {
-  const rawEvent = await redisClient.get(`event:${eventId}`);
-  if (!rawEvent) return { success: false, prunedKeysCount: 0 };
-  const event: SportEvent = parseJson(rawEvent);
+  const event: SportEvent | null = preloadedEvent ?? (() => null)();
+  let resolvedEvent = event;
+  if (!resolvedEvent) {
+    const rawEvent = await redisClient.get(`event:${eventId}`);
+    if (!rawEvent) return { success: false, prunedKeysCount: 0 };
+    resolvedEvent = parseJson(rawEvent);
+  }
 
   // Idempotence check: if already compacted and no dangling keys, skip
   const attendanceKeys: string[] = (await redisClient.smembers(`attendance:event:${eventId}`)) || [];
-  if (event.isCompacted && attendanceKeys.length === 0) {
+  if (resolvedEvent.isCompacted && attendanceKeys.length === 0) {
     return { success: true, prunedKeysCount: 0 };
   }
 
   const usersMap = preloadedUsersMap || (await getTeamUsersMap(teamId, redisClient));
 
   // Determine participants: start with existing embedded or build from live keys
-  let participants = Array.isArray(event.participants) ? event.participants : [];
+  let participants: Participant[] = Array.isArray(resolvedEvent.participants) ? resolvedEvent.participants : [];
 
   if (attendanceKeys.length > 0) {
     const pipe = redisClient.pipeline();
@@ -124,47 +173,14 @@ export async function compactSingleEvent(
       pipe.get(`attendance:${k}`);
     }
     const liveRecords = (await pipe.exec()).filter(Boolean).map(parseJson);
-
-    // Merge: live records take precedence
-    const liveMap = new Map<string, any>();
-    for (const record of liveRecords) {
-      const user = usersMap[record.userId];
-      liveMap.set(record.userId, {
-        userId: record.userId,
-        name: user ? user.name : 'Neznámý',
-        photoUrl: user?.photoUrl,
-        status: record.status,
-        hasPaid: Boolean(record.hasPaid),
-      });
-    }
-
-    const mergedMap = new Map<string, any>();
-    for (const p of participants) {
-      const user = usersMap[p.userId];
-      mergedMap.set(p.userId, {
-        ...p,
-        name: user ? user.name : p.name,
-        photoUrl: user ? user.photoUrl : p.photoUrl,
-      });
-    }
-    for (const [uid, p] of liveMap.entries()) {
-      mergedMap.set(uid, p);
-    }
-    participants = Array.from(mergedMap.values());
+    participants = mergeEventParticipants(participants, liveRecords, usersMap);
   } else {
     // Refresh names and photos from usersMap
-    participants = participants.map(p => {
-      const user = usersMap[p.userId];
-      return {
-        ...p,
-        name: user ? user.name : p.name,
-        photoUrl: user ? user.photoUrl : p.photoUrl,
-      };
-    });
+    participants = mergeEventParticipants(participants, [], usersMap);
   }
 
   const updatedEvent: SportEvent = {
-    ...event,
+    ...resolvedEvent,
     participants,
     isCompacted: true,
     compactedAt: new Date().toISOString(),
@@ -175,10 +191,14 @@ export async function compactSingleEvent(
 
   let prunedCount = 0;
   if (attendanceKeys.length > 0) {
+    const prefix = `${eventId}_`;
     for (const key of attendanceKeys) {
-      const userId = key.replace(`${eventId}_`, '');
-      pipe.del(`attendance:${key}`);
-      pipe.srem(`attendance:user:${userId}`, key);
+      const keyStr = String(key);
+      pipe.del(`attendance:${keyStr}`);
+      if (keyStr.startsWith(prefix)) {
+        const userId = keyStr.slice(prefix.length);
+        pipe.srem(`attendance:user:${userId}`, keyStr);
+      }
       prunedCount++;
     }
     pipe.del(`attendance:event:${eventId}`);
@@ -203,17 +223,22 @@ export async function compactTeamEvents(
   const cutoff = subDays(startOfDay(new Date()), olderThanDays);
   const usersMap = await getTeamUsersMap(teamId, redisClient);
 
+  // Batch fetch all events in a single pipeline
+  const eventPipe = redisClient.pipeline();
+  for (const eid of eventIds) {
+    eventPipe.get(`event:${eid}`);
+  }
+  const rawEvents = (await eventPipe.exec()).filter(Boolean).map(parseJson) as SportEvent[];
+
   let compactedCount = 0;
   let totalPrunedKeys = 0;
 
-  for (const eid of eventIds) {
-    const raw = await redisClient.get(`event:${eid}`);
-    if (!raw) continue;
-    const event = parseJson(raw);
+  for (const event of rawEvents) {
+    if (!event?.id) continue;
     const eventDate = new Date(event.date);
 
     if (eventDate < cutoff) {
-      const res = await compactSingleEvent(eid, teamId, redisClient, usersMap);
+      const res = await compactSingleEvent(event.id, teamId, redisClient, usersMap, event);
       if (res.success && res.prunedKeysCount > 0) {
         compactedCount++;
         totalPrunedKeys += res.prunedKeysCount;
@@ -227,7 +252,11 @@ export async function compactTeamEvents(
 /**
  * Helper to build a complete stats bundle from a list of past events.
  */
-function buildStatsBundle(pastEvents: SportEvent[], teamUsers: User[]): SportStatsBundle {
+function buildStatsBundle(
+  pastEvents: SportEvent[],
+  teamUsers: User[],
+  sportConfigs: SportConfig[] = []
+): SportStatsBundle {
   const statsMap = computeUserStats(pastEvents);
   const eloMap = computeEloRatings(pastEvents);
 
@@ -238,11 +267,11 @@ function buildStatsBundle(pastEvents: SportEvent[], teamUsers: User[]): SportSta
     stats.dayOfWeekDistribution = computeDayHeatmap(pastEvents, userId);
   }
 
-  const leaderboard = computeLeaderboard(statsMap, eloMap);
+  const leaderboard = computeLeaderboard(statsMap, eloMap, pastEvents);
   const monthlyTrends = computeMonthlyTrends(pastEvents);
   const badges = computeExtendedBadges(statsMap, pastEvents);
   const duoStats = computeDuoStats(pastEvents);
-  const eventHealth = computeEventHealth(pastEvents, []);
+  const eventHealth = computeEventHealth(pastEvents, sportConfigs);
 
   const userStatsObj: Record<string, UserStats> = {};
   const formTrendsObj: Record<string, PlayerFormTrend> = {};
@@ -293,55 +322,71 @@ export async function computeTeamCompactedStats(
   const usersMap = await getTeamUsersMap(teamId, redisClient);
   const teamUsers = Object.values(usersMap);
 
-  // 1. Fetch and hydrate all events
-  const rawEvents: SportEvent[] = [];
-  for (const eid of eventIds) {
-    const raw = await redisClient.get(`event:${eid}`);
-    if (raw) rawEvents.push(parseJson(raw));
+  const rawConfigs = await redisClient.get(`team:${teamId}:sportconfigs`);
+  const parsedConfigs = rawConfigs ? parseJson(rawConfigs) : null;
+  const sportConfigs: SportConfig[] = Array.isArray(parsedConfigs) ? parsedConfigs : DEFAULT_SPORT_CONFIGS;
+
+  // 1. Batch fetch all events
+  let rawEvents: SportEvent[] = [];
+  if (eventIds.length > 0) {
+    const eventPipe = redisClient.pipeline();
+    for (const eid of eventIds) {
+      eventPipe.get(`event:${eid}`);
+    }
+    rawEvents = (await eventPipe.exec()).filter(Boolean).map(parseJson);
   }
 
-  // Hydrate events if not compacted
-  const hydratedEvents: SportEvent[] = await Promise.all(
-    rawEvents.map(async event => {
-      const attendanceKeys: string[] = (await redisClient.smembers(`attendance:event:${event.id}`)) || [];
-      const embeddedParticipants = Array.isArray(event.participants) ? event.participants : [];
+  // 2. Batch fetch attendance composite key sets for all events
+  const attendanceKeysByEvent: string[][] = [];
+  if (rawEvents.length > 0) {
+    const attSetPipe = redisClient.pipeline();
+    for (const event of rawEvents) {
+      attSetPipe.smembers(`attendance:event:${event.id}`);
+    }
+    const setResults = await attSetPipe.exec();
+    for (const res of setResults) {
+      attendanceKeysByEvent.push(Array.isArray(res) ? res : []);
+    }
+  }
 
-      if (attendanceKeys.length > 0) {
-        const pipe = redisClient.pipeline();
-        for (const k of attendanceKeys) pipe.get(`attendance:${k}`);
-        const liveRecords = (await pipe.exec()).filter(Boolean).map(parseJson);
+  // 3. Batch fetch all live attendance records in a single pipeline
+  const allAttendanceKeys: string[] = [];
+  for (const keys of attendanceKeysByEvent) {
+    for (const k of keys) allAttendanceKeys.push(k);
+  }
 
-        const liveMap = new Map<string, any>();
-        for (const record of liveRecords) {
-          const user = usersMap[record.userId];
-          liveMap.set(record.userId, {
-            userId: record.userId,
-            name: user ? user.name : 'Neznámý',
-            photoUrl: user?.photoUrl,
-            status: record.status,
-            hasPaid: Boolean(record.hasPaid),
-          });
-        }
-
-        const mergedMap = new Map<string, any>();
-        for (const p of embeddedParticipants) {
-          const user = usersMap[p.userId];
-          mergedMap.set(p.userId, { ...p, name: user ? user.name : p.name, photoUrl: user ? user.photoUrl : p.photoUrl });
-        }
-        for (const [uid, p] of liveMap.entries()) {
-          mergedMap.set(uid, p);
-        }
-        return { ...event, participants: Array.from(mergedMap.values()) };
+  const attendanceRecordByKey = new Map<string, any>();
+  if (allAttendanceKeys.length > 0) {
+    const attGetPipe = redisClient.pipeline();
+    for (const k of allAttendanceKeys) {
+      attGetPipe.get(`attendance:${k}`);
+    }
+    const attResults = await attGetPipe.exec();
+    allAttendanceKeys.forEach((k, idx) => {
+      if (attResults[idx]) {
+        attendanceRecordByKey.set(k, parseJson(attResults[idx]));
       }
+    });
+  }
 
-      // No live keys, use embedded with updated user names/photos
-      const participants = embeddedParticipants.map(p => {
-        const user = usersMap[p.userId];
-        return { ...p, name: user ? user.name : p.name, photoUrl: user ? user.photoUrl : p.photoUrl };
-      });
-      return { ...event, participants };
-    })
-  );
+  // 4. Hydrate events
+  const hydratedEvents: SportEvent[] = rawEvents.map((event, idx) => {
+    const attendanceKeys = attendanceKeysByEvent[idx] || [];
+    const embeddedParticipants = Array.isArray(event.participants) ? event.participants : [];
+
+    if (attendanceKeys.length > 0) {
+      const liveRecords = attendanceKeys.map(k => attendanceRecordByKey.get(k)).filter(Boolean);
+      return {
+        ...event,
+        participants: mergeEventParticipants(embeddedParticipants, liveRecords, usersMap),
+      };
+    }
+
+    return {
+      ...event,
+      participants: mergeEventParticipants(embeddedParticipants, [], usersMap),
+    };
+  });
 
   const today = startOfDay(new Date());
   const pastEvents = hydratedEvents
@@ -357,7 +402,7 @@ export async function computeTeamCompactedStats(
   const primarySport = activeSports.length === 1 ? activeSports[0] : undefined;
 
   // Build bundle for 'all'
-  const allBundle = buildStatsBundle(pastEvents, teamUsers);
+  const allBundle = buildStatsBundle(pastEvents, teamUsers, sportConfigs);
 
   const bySport: CompactedStats['bySport'] = {
     all: allBundle,
@@ -367,7 +412,7 @@ export async function computeTeamCompactedStats(
   if (activeSports.length > 1) {
     for (const sport of activeSports) {
       const sportEvents = pastEvents.filter(e => (e.sportType || 'volejbal') === sport);
-      bySport[sport] = buildStatsBundle(sportEvents, teamUsers);
+      bySport[sport] = buildStatsBundle(sportEvents, teamUsers, sportConfigs);
     }
   }
 
@@ -404,32 +449,55 @@ export async function pruneExpiredTokens(redisClient = defaultRedis): Promise<nu
 }
 
 /**
- * Prunes orphaned photo keys that are no longer referenced by any user.
+ * Prunes orphaned photo keys that are no longer referenced by any user across all teams.
  */
 export async function pruneOrphanedPhotos(redisClient = defaultRedis): Promise<number> {
   const photoKeys: string[] = (await redisClient.keys('photo:*')) || [];
   if (photoKeys.length === 0) return 0;
 
-  const userIds: string[] = (await redisClient.smembers('users:all')) || [];
-  const pipe = redisClient.pipeline();
-  for (const uid of userIds) pipe.get(`user:${uid}`);
-  const users = (await pipe.exec()).filter(Boolean).map(parseJson);
+  const userIdSet = new Set<string>((await redisClient.smembers('users:all')) || []);
+  const teamIds: string[] = (await redisClient.smembers('teams:all')) || [];
+  if (teamIds.length > 0) {
+    const teamPipe = redisClient.pipeline();
+    for (const tid of teamIds) {
+      teamPipe.smembers(`team:${tid}:users`);
+    }
+    const teamUserLists = await teamPipe.exec();
+    for (const list of teamUserLists) {
+      if (Array.isArray(list)) {
+        for (const uid of list) {
+          if (uid) userIdSet.add(uid);
+        }
+      }
+    }
+  }
 
+  const userIds = Array.from(userIdSet);
   const referencedPhotoIds = new Set<string>();
-  for (const u of users) {
-    if (u?.photoUrl) {
-      const match = u.photoUrl.match(/id=([^&]+)/);
-      if (match) referencedPhotoIds.add(match[1]);
+  if (userIds.length > 0) {
+    const pipe = redisClient.pipeline();
+    for (const uid of userIds) pipe.get(`user:${uid}`);
+    const users = (await pipe.exec()).filter(Boolean).map(parseJson);
+
+    for (const u of users) {
+      if (u?.photoUrl) {
+        const match = u.photoUrl.match(/id=([^&]+)/);
+        if (match) referencedPhotoIds.add(match[1]);
+      }
     }
   }
 
   let pruned = 0;
+  const delPipe = redisClient.pipeline();
   for (const pk of photoKeys) {
-    const pid = pk.replace('photo:', '');
+    const pid = pk.startsWith('photo:') ? pk.slice('photo:'.length) : pk;
     if (!referencedPhotoIds.has(pid)) {
-      await redisClient.del(pk);
+      delPipe.del(pk);
       pruned++;
     }
+  }
+  if (pruned > 0) {
+    await delPipe.exec();
   }
   return pruned;
 }

@@ -768,5 +768,19 @@ describe('balanceTeams with forced strategy', () => {
     expect(result).not.toBeNull();
     expect(result![0].length + result![1].length).toBe(6);
   });
+
+  it('uses 0, 1, 1, 0 snake draft order for fixed teamSize doubles', () => {
+    const ratings: PlayerRating[] = [
+      { userId: 'p1', name: '1st', gamesPlayed: 5, gamesWon: 5, winRate: 1, setWinRatio: 1, effectiveRating: 0.9, hasEnoughData: true },
+      { userId: 'p2', name: '2nd', gamesPlayed: 5, gamesWon: 4, winRate: 0.8, setWinRatio: 0.8, effectiveRating: 0.7, hasEnoughData: true },
+      { userId: 'p3', name: '3rd', gamesPlayed: 5, gamesWon: 2, winRate: 0.4, setWinRatio: 0.4, effectiveRating: 0.3, hasEnoughData: true },
+      { userId: 'p4', name: '4th', gamesPlayed: 5, gamesWon: 0, winRate: 0, setWinRatio: 0, effectiveRating: 0.1, hasEnoughData: true },
+    ];
+
+    // With jitterFactor=0, deterministic snake draft assigns p1+p4 vs p2+p3
+    const [t0, t1] = jitteredSnakeDraft(ratings, 2, 0);
+    expect(t0.map(m => m.userId)).toEqual(['p1', 'p4']);
+    expect(t1.map(m => m.userId)).toEqual(['p2', 'p3']);
+  });
 });
 

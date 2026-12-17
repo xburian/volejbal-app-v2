@@ -10,7 +10,9 @@ export function calculateDebts(events: SportEvent[], currentUser: User): DebtIte
   const debts: DebtItem[] = [];
 
   events.forEach(event => {
-    const eventDate = new Date(event.date);
+    const eventDate = event.date.includes('T')
+      ? new Date(event.date)
+      : new Date(event.date + 'T00:00:00');
     const diff = differenceInCalendarDays(today, eventDate);
 
     // Not overdue yet (event is today or in the future, or only 1 day ago)
